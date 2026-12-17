@@ -62,8 +62,15 @@ public final class ChestTransfer {
         boolean balanced = moved == received && moved >= 0 && moved <= identity.stackSize
                 && client.thePlayer.inventory.getItemStack() == null;
         result.addProperty("conservedOnClient", balanced);
-        if (balanced) result.addProperty("movedOnClient", moved);
-        result.addProperty("status", balanced && moved == identity.stackSize ? "submitted" : "partial");
+        if (balanced && moved > 0) {
+            result.addProperty("movedOnClient", moved);
+            result.addProperty("status", moved == identity.stackSize ? "submitted" : "partial");
+        } else {
+            // A server-accepted shift-click may arrive only with the next slot update.
+            result.addProperty("status", "unknown");
+            result.addProperty("outcomeUnknown", true);
+            result.addProperty("automaticReplayAllowed", false);
+        }
         return result;
     }
 

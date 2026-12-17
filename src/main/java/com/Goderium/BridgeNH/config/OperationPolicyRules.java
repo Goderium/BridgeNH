@@ -1,6 +1,7 @@
 package com.Goderium.BridgeNH.config;
 
 import com.Goderium.BridgeNH.util.BridgeException;
+import com.Goderium.BridgeNH.util.JsonData;
 import com.Goderium.BridgeNH.common.bridge.RequestRegistry;
 import com.google.gson.JsonPrimitive;
 
@@ -21,6 +22,7 @@ public final class OperationPolicyRules {
     public static boolean control(String operation) { return CONTROL.contains(operation) || "client.window".equals(operation) || "client.window_action".equals(operation); }
     /** Reads and cleanup do not acquire input and may finish across a player handoff. */
     public static boolean observesOrReleases(String operation, JsonObject args) {
+        if ("goal.v1.control".equals(operation) || "goal.v1.read".equals(operation)) return true;
         if ("player.flight_check".equals(operation)) return !"probe".equals(text(args, "action"));
         if (READ.contains(operation) || MACHINE.contains(operation) || RequestRegistry.readOnly(operation)) return true;
         switch (operation) {
@@ -48,6 +50,45 @@ public final class OperationPolicyRules {
     public static void check(String operation, JsonObject args, OperationPolicies policies, boolean authority, boolean creative, boolean canTp) {
         if("player.follow".equals(operation)) {
             if("start".equals(text(args,"action"))) check("player.navigate",args,policies,authority,creative,canTp);
+            return;
+        }
+        if ("goal.v1.control".equals(operation)) {
+            switch (JsonData.string(args, "goal")) {
+                case "task.progress": case "task.wait": case "task.stop": case "task.handoff": return;
+                case "task.insert":
+                    if (!args.has("next") || !args.get("next").isJsonObject())
+                        throw new BridgeException("invalid_args", "Expected an inserted declaration.");
+                    check("goal.v1.run", args.getAsJsonObject("next"), policies, authority, creative, canTp);
+                    return;
+                default: throw new BridgeException("invalid_args", "Unknown native control.");
+            }
+        }
+        if (operation.startsWith("goal.v1.")) {
+            String goal = JsonData.string(args, "goal");
+            boolean read = "goal.v1.read".equals(operation);
+            require(read || "goal.v1.run".equals(operation) || "goal.v1.submit".equals(operation), "Unknown goal lane.");
+            String primitive;
+            switch (goal) {
+                case "observe.at": primitive = "world.inspect"; break;
+                case "gui.window": primitive = "gui.inspect"; break;
+                case "inventory.slots": primitive = "inventory.inspect"; break;
+                case "ae.host": primitive = "machine.inspect"; break;
+                case "move.arrive": primitive = "dev.teleport"; break;
+                case "interact.open": primitive = "player.interact"; break;
+                case "gui.dismiss": primitive = "gui.close"; break;
+                case "inventory.deliver": primitive = "gui.chest_transfer"; break;
+                case "nei.recipe": case "nei.remove": primitive = "nei.bookmark_action"; break;
+                case "gui.set": case "ae.setup": case "ae.craft":
+                    check("machine.inspect", new JsonObject(), policies, authority, creative, canTp);
+                    primitive = "ae.action"; break;
+                default: throw new BridgeException("invalid_args", "Unknown native goal.");
+            }
+            require(read == (READ.contains(primitive) || MACHINE.contains(primitive)), "Goal lane mismatch.");
+            if (!read) require(!flag(policies.selected(), "readOnly"), "Read-only policy refuses native write goals.");
+            if ("interact.open".equals(goal) || "inventory.deliver".equals(goal) || "ae.setup".equals(goal)
+                    || "ae.craft".equals(goal) || "gui.set".equals(goal))
+                check("dev.teleport", new JsonObject(), policies, authority, creative, canTp);
+            check(primitive, new JsonObject(), policies, authority, creative, canTp);
             return;
         }
         if (control(operation)) return;

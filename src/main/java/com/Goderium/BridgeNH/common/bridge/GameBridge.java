@@ -184,6 +184,7 @@ import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 
 public class GameBridge {
+    private final GoalTasks goals = new GoalTasks((args, job) -> new NativeGoals(this, job).execute(args));
     private final GameQueue clientQueue = new GameQueue(32);
     private final GameQueue serverQueue = new GameQueue(32);
     private final GameQueue renderQueue = new GameQueue(4);
@@ -248,6 +249,7 @@ public class GameBridge {
     private void emergencyRelease() {
         Minecraft client = Minecraft.getMinecraft();
         background.forceRelease(client, () -> {
+            goals.interrupt("manual_override");
             lifecycle.cancelBeforeStart();
             NeiModifierHold.clear("manual_override");
             releaseInput();
@@ -358,6 +360,7 @@ public class GameBridge {
             throw new BridgeException("invalid_args", "Only set accepts policy options.");
         refreshServerContext(Minecraft.getMinecraft());
         if (!"status".equals(action)) {
+            goals.interrupt("policy_changed");
             releaseInput(); nativeWaits.invalidateAll("Operation policy changed."); aeOrders.invalidateWaits();
             if ("reload".equals(action)) policies.reload(); else policies.update(args);
             invalidateScans();
@@ -446,10 +449,16 @@ public class GameBridge {
 
     public JsonObject prepareOperation(String operation, JsonObject supplied, GameQueue.Control control, long expectedReleaseCount,
             JsonObject reference) throws ExecutionException, InterruptedException {
+        return prepare(operation, supplied, control, expectedReleaseCount, reference, null);
+    }
+
+    private JsonObject prepare(String operation, JsonObject supplied, GameQueue.Control control, long expectedReleaseCount,
+            JsonObject reference, GoalTasks.Job inner) throws ExecutionException, InterruptedException {
         if (!OperationPolicyRules.observesOrReleases(operation, supplied))
             control.guardExecution(() -> background.requireGeneration(expectedReleaseCount));
         return clientQueue.await(clientQueue.submit(() -> {
             Minecraft client = Minecraft.getMinecraft(); refreshServerContext(client);
+            if (inner != null) checkGoalActor(inner);
             if (reference != null) {
                 references.requireContext(reference, sessionId, policies.revision());
                 control.guardExecution(() -> references.requireContext(reference, sessionId, policies.revision()));
@@ -457,10 +466,16 @@ public class GameBridge {
                     com.Goderium.BridgeNH.client.control.ReferenceGuard.checkTarget(client, reference, identifyScreen(client.currentScreen));
             }
             JsonObject args = supplied.deepCopy();
-            if (remoteWalk!=null && !remoteWalk.aborted && !RequestRegistry.readOnly(operation) && !OperationPolicyRules.control(operation))
+            if (remoteWalk!=null && !remoteWalk.aborted && !GoalTasks.CONTROL.equals(operation) && !RequestRegistry.readOnly(operation) && !OperationPolicyRules.control(operation))
                 throw new BridgeException("busy","Stop the active remote walk before issuing another control action.");
             boolean creative = client.thePlayer != null && client.thePlayer.capabilities.isCreativeMode;
             OperationPolicyRules.check(operation, args, policies, serverContext != null || RemoteReadClient.INSTANCE.operatorReady(), creative, canTeleport(client) || RemoteReadClient.INSTANCE.operatorReady());
+            if (GoalTasks.handles(operation)) {
+                NativeGoals.admit(client, operation, args, reference, sessionId, expectedReleaseCount,
+                    references.epoch(), policies.revision(), serverContext != null);
+            } else if (inner == null && goals.busy() && !OperationPolicyRules.observesOrReleases(operation, args)
+                    && !"bridge.policy".equals(operation))
+                throw new BridgeException("busy", "A native goal owns input. Use task control.");
             requireAvailableGuiInput(operation);
             if ((VirtualGuiMouse.OPERATION.equals(operation) || "gui.key".equals(operation) || "gui.click".equals(operation) || "gui.widget_action".equals(operation)) && client.currentScreen != null
                     && (client.currentScreen instanceof net.minecraft.client.gui.GuiChat || client.currentScreen instanceof GuiCommandBlock))
@@ -478,7 +493,7 @@ public class GameBridge {
                 if ("developer_teleport".equals(requested)) OperationPolicyRules.require("tp".equals(chosen) && canTeleport(client), "TP policy requires current normal tp permission.");
                 if ("ability_flight".equals(requested)) OperationPolicyRules.require(client.thePlayer != null && client.thePlayer.capabilities.allowFlying, "Flight requires current real ability.");
             }
-            if (!OperationPolicyRules.control(operation) && !"chat.send".equals(operation)) {
+            if (!OperationPolicyRules.control(operation) && !GoalTasks.CONTROL.equals(operation) && !"chat.send".equals(operation)) {
                 final long revision = policies.revision();
                 control.guardExecution(() -> { if (policies.revision() != revision) throw new BridgeException("policy_changed", "Policy or world changed; queued operation stopped without replay."); });
             }
@@ -486,8 +501,67 @@ public class GameBridge {
         }, 8000, control), 8000);
     }
 
+    <T> T goalTick(GoalTasks.Job job, boolean server, java.util.concurrent.Callable<T> action)
+            throws ExecutionException, InterruptedException {
+        GameQueue queue = server ? serverQueue : clientQueue;
+        GameQueue.Control token = new GameQueue.Control();
+        token.guardExecution(job::check);
+        return queue.await(queue.submit(() -> {
+            if (!server) checkGoalActor(job);
+            return action.call();
+        }, 3000, token), 3000);
+    }
+
+    private void checkGoalActor(GoalTasks.Job job) {
+        Minecraft mc = Minecraft.getMinecraft();
+        requirePlayer(mc);
+        JsonObject ctx = job.args.getAsJsonObject("context");
+        if (mc.thePlayer.isDead || mc.thePlayer.dimension != ctx.get("dimension").getAsInt()
+                || !mc.thePlayer.getUniqueID().toString().equals(ctx.get("actor").getAsString())
+                || mc.thePlayer.capabilities.isCreativeMode != ctx.get("creative").getAsBoolean())
+            throw new BridgeException("stale_reference", "Actor changed during goal.");
+    }
+
+    void startGoal(GoalTasks.Job job, JsonObject args) throws ExecutionException, InterruptedException {
+        goalTick(job, false, () -> {
+            Minecraft mc = Minecraft.getMinecraft();
+            refreshServerContext(mc);
+            job.check();
+            OperationPolicyRules.check(GoalTasks.RUN, args, policies, serverContext != null,
+                mc.thePlayer.capabilities.isCreativeMode, canTeleport(mc));
+            if (job.args == args)
+                com.Goderium.BridgeNH.client.control.ReferenceGuard.checkTarget(mc, args.getAsJsonObject("guard"), identifyScreen(mc.currentScreen));
+            if (!background.active(mc)) localControl("background", true);
+            if (!background.active(mc)) throw new BridgeException("background_required", "Takeover was not established.");
+            return null;
+        });
+    }
+
+    JsonObject goalStep(GoalTasks.Job job, String operation, JsonObject args)
+            throws ExecutionException, InterruptedException {
+        job.check();
+        GameQueue.Control token = new GameQueue.Control();
+        token.guardExecution(job::check);
+        long release = job.args.getAsJsonObject("context").get("release").getAsLong();
+        JsonObject checked = prepare(operation, args, token, release, null, job);
+        return dispatch(operation, checked, token);
+    }
+
+    EntityPlayerMP goalServerPlayer() { return (EntityPlayerMP) operationPlayer(true); }
+    String goalScreen() { return identifyScreen(Minecraft.getMinecraft().currentScreen); }
+
     /** This method is called by HTTP workers and does not touch any Minecraft object. */
     public JsonObject dispatch(String operation, JsonObject args, GameQueue.Control control) throws ExecutionException, InterruptedException {
+        if (GoalTasks.CONTROL.equals(operation)) {
+            if ("task.handoff".equals(JsonData.string(args, "goal"))) {
+                goals.interrupt("manual_override");
+                return clientQueue.await(clientQueue.submit(() -> localControl("background", false), 2000, control), 2000);
+            }
+            return goals.control(args);
+        }
+        if (GoalTasks.READ.equals(operation)) return new NativeGoals(this, new GoalTasks.Job(args, control)).executeRead(args);
+        if (GoalTasks.RUN.equals(operation) || GoalTasks.SUBMIT.equals(operation))
+            return goals.submit(args, control, GoalTasks.SUBMIT.equals(operation));
         if (SurvivalFood.OPERATION.equals(operation)) return dispatchFood(args, control, null).data;
         if ("player.remote_walk".equals(operation)) return dispatchRemoteWalk(args,control);
         if (VirtualGuiMouse.OPERATION.equals(operation)) return dispatchVirtualMouse(args,control);
@@ -1607,6 +1681,7 @@ public class GameBridge {
 
     private JsonObject localControl(String control, boolean enabled, boolean releaseStaleGrab) {
         if("cancel".equals(control)) { releaseInput(); navigation=null; return controlStatus(); }
+        if ("background".equals(control) && !enabled) goals.interrupt("manual_override");
         Minecraft client = Minecraft.getMinecraft(); JsonObject result = background.change(client, control, enabled, lifecycle.active(), this::releaseInput, releaseStaleGrab);
         VirtualGuiMouse.INSTANCE.bind(client, () -> background.active(client), this::agentBusy);
         if (!background.active(client)) LogicalGuiPointer.clear("takeover_released"); return result;
@@ -2053,7 +2128,8 @@ public class GameBridge {
                 if (!args.has("expectedEntity") || !args.get("expectedEntity").isJsonObject()
                         || !sessionId.equals(JsonData.string(args, "expectedSessionId"))
                         || !WorldLifecycle.target(client).has("expectedWorld")
-                        || !WorldLifecycle.target(client).get("expectedWorld").getAsString().equals(JsonData.string(args, "expectedWorld")))
+                        || !WorldLifecycle.target(client).get("expectedWorld").getAsString().equals(JsonData.string(args, "expectedWorld"))
+                            && (serverContext == null || !serverContext.server.getWorldName().equals(JsonData.string(args, "expectedWorld"))))
                     throw new BridgeException("stale_world", "Entity interaction requires the current session, world and crosshair identity.");
                 return interact(client, args);
             case "player.interact": return interact(client, args);
@@ -2092,8 +2168,9 @@ public class GameBridge {
             case "gui.close":
                 if (args.has("screenId")) {
                     GuiScreen owned = requireGui(client, args);
-                    if (!(owned instanceof GuiContainer) || client.thePlayer == null
-                            || client.thePlayer.openContainer != ((GuiContainer) owned).inventorySlots)
+                    boolean recipeScreen = owned.getClass().getName().startsWith("codechicken.nei.recipe.Gui");
+                    if (client.thePlayer == null || (!recipeScreen && (!(owned instanceof GuiContainer)
+                            || client.thePlayer.openContainer != ((GuiContainer) owned).inventorySlots)))
                         throw new BridgeException("stale_screen", "The observed container is no longer open.");
                     if (client.thePlayer.inventory.getItemStack() != null)
                         throw new BridgeException("cursor_occupied", "Settle the carried stack before closing this container.");
@@ -2435,81 +2512,9 @@ public class GameBridge {
 
     private JsonObject gui(Minecraft client) {
         observeStartup(client);
-        JsonObject result = new JsonObject();
         GuiScreen screen = client.currentScreen;
-        result.addProperty("screen", screen == null ? "" : screen.getClass().getName());
-        result.addProperty("screenId", identifyScreen(screen));
-        ScreenSemantics.describe(result, screen);
-        result.add("clientRecovery", startupRecovery.inspect());
-        if (StartupScreenRecovery.startupScreen(screen)) result.add("startupQuery", StartupScreenRecovery.describe(screen));
-        result.add("virtualMouse",VirtualGuiMouse.INSTANCE.inspect());
-        result.addProperty("width", screen == null ? client.displayWidth : screen.width);
-        result.addProperty("height", screen == null ? client.displayHeight : screen.height);
-        JsonArray buttonData = new JsonArray();
-        if (screen != null) {
-            for (Object entry : nativeButtons(screen)) {
-                if (!(entry instanceof GuiButton) || buttonData.size() >= 128) continue;
-                GuiButton button = (GuiButton) entry;
-                if (!button.visible) continue;
-                JsonObject state = new JsonObject();
-                state.addProperty("id", button.id);
-                state.addProperty("text", JsonData.bounded(button.displayString, 512));
-                state.addProperty("x", button.xPosition);
-                state.addProperty("y", button.yPosition);
-                state.addProperty("width", button.width);
-                state.addProperty("height", button.height);
-                state.addProperty("enabled", button.enabled);
-                buttonData.add(state);
-            }
-        }
-        result.add("buttons", buttonData);
-        result.addProperty("buttonSource", "Current actual GuiScreen buttonList using fixed MCP/SRG field mapping, with Forge-init capture as fallback; unrelated custom widget systems may expose no buttons.");
-        if (screen instanceof GuiContainer) {
-            Container container = ((GuiContainer) screen).inventorySlots;
-            result.addProperty("windowId", container.windowId);
-            result.addProperty("containerClass", container.getClass().getName());
-            result.addProperty("containerSource", "current_client_gui");
-            if (client.thePlayer != null) {
-                result.add("cursorItem", JsonData.item(client.thePlayer.inventory.getItemStack()));
-                result.addProperty("cursorSource", "current_client_player_inventory");
-                result.addProperty("openContainerMatches", client.thePlayer.openContainer == container);
-                result.addProperty("playerOpenWindowId", client.thePlayer.openContainer == null ? -1 : client.thePlayer.openContainer.windowId);
-            }
-            result.addProperty("totalSlots", container.inventorySlots.size());
-            result.addProperty("slotCoordinates", "relative to container origin");
-            JsonArray slots = new JsonArray();
-            MachineSlotBinding.Context machineBindings = MachineSlotBinding.observe(client, container);
-            result.add("wholeStackTransfer", machineBindings.wholeStackCapability());
-            for (int i = 0; i < Math.min(container.inventorySlots.size(), 512); i++) {
-                Slot slot = (Slot) container.inventorySlots.get(i);
-                JsonObject state = new JsonObject();
-                state.addProperty("slot", slot.slotNumber);
-                state.addProperty("nativeContainerIndex", i);
-                state.addProperty("slotClass", slot.getClass().getName());
-                state.addProperty("inventoryIndex", slot.getSlotIndex());
-                BaublesInventoryAdapter.describeSlot(state, slot);
-                if (!(screen instanceof GuiContainerCreative)) {
-                    PlayerSlotBinding.describe(state, slot, client.thePlayer == null ? null : client.thePlayer.inventory);
-                    machineBindings.describe(state, slot);
-                }
-                state.addProperty("x", slot.xDisplayPosition);
-                state.addProperty("y", slot.yDisplayPosition);
-                state.add("inventoryClass", slot.inventory == null ? JsonNull.INSTANCE : new JsonPrimitive(slot.inventory.getClass().getName()));
-                state.add("item", JsonData.item(slot.getStack()));
-                SlotAcceptance.describe(state, slot, client.thePlayer == null ? null : client.thePlayer.inventory.getItemStack());
-                if (ExpandedGuiApi.is(slot, "appeng.container.slot.SlotRestrictedInput")) {
-                    try {
-                        Object restriction = ExpandedGuiApi.call(slot, "getItemType");
-                        if (restriction instanceof Enum<?>) state.addProperty("restrictionType", ((Enum<?>) restriction).name());
-                    } catch (BridgeException error) { state.addProperty("restrictionUnavailable", error.code); }
-                }
-                slots.add(state);
-            }
-            result.add("slots", slots);
-            result.addProperty("truncated", container.inventorySlots.size() > 512);
-        }
-        return GuiDataAdapter.inspect(client, screen, result,
-                nativeButtons(screen));
+        return GuiSnapshot.inspect(client, identifyScreen(screen), screen == null ? java.util.Collections.emptyList()
+            : nativeButtons(screen), startupRecovery.inspect());
     }
 
     private JsonObject observeDiff(Minecraft client, JsonObject args) {
@@ -2531,7 +2536,7 @@ public class GameBridge {
                         current.add("inventory", inventory);
                     }
                     break;
-                case "gui": current.add("gui", withoutTimers(gui(client))); break;
+                case "gui": current.add("gui", GuiSnapshot.withoutTimers(gui(client))); break;
                 case "messages": current.add("messages", messages.inspect(new JsonObject(), sessionId)); break;
                 default: throw new BridgeException("invalid_args", "Unknown state section.");
             }
@@ -2541,23 +2546,6 @@ public class GameBridge {
         result.addProperty("captureNanos", captureNanos);
         result.getAsJsonObject("coverage").addProperty("timers", "Volatile GUI budget/timing fields are omitted from comparisons; captureNanos is reported separately.");
         return result;
-    }
-
-    private JsonElement withoutTimers(JsonElement value) {
-        if (value.isJsonObject()) {
-            JsonObject result = new JsonObject();
-            for (Map.Entry<String, JsonElement> entry : value.getAsJsonObject().entrySet()) {
-                if (!"budget".equals(entry.getKey()) && !"timing".equals(entry.getKey()) && !"elapsedNanos".equals(entry.getKey()))
-                    result.add(entry.getKey(), withoutTimers(entry.getValue()));
-            }
-            return result;
-        }
-        if (value.isJsonArray()) {
-            JsonArray result = new JsonArray();
-            for (JsonElement entry : value.getAsJsonArray()) result.add(withoutTimers(entry));
-            return result;
-        }
-        return value;
     }
 
     private EntityPlayer operationPlayer(boolean developer) {

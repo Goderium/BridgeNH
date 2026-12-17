@@ -110,6 +110,15 @@ public class NeiControlAdapter {
             entry.add("id", GTRecipeAdapter.value(AdapterAccess.callOn(handler, "codechicken.nei.recipe.IRecipeHandler", "getHandlerId", new Class<?>[0]), 0));
             entry.add("name", GTRecipeAdapter.value(AdapterAccess.callOn(handler, "codechicken.nei.recipe.IRecipeHandler", "getRecipeName", new Class<?>[0]), 0));
             entry.add("recipeCount", GTRecipeAdapter.value(AdapterAccess.callOn(handler, "codechicken.nei.recipe.IRecipeHandler", "numRecipes", new Class<?>[0]), 0));
+            if (AdapterAccess.type(handler, "gregtech.nei.GTNEIDefaultHandler") != null) {
+                try {
+                    Object map = AdapterAccess.call(handler, "getRecipeMap");
+                    entry.add("recipeMap", GTRecipeAdapter.value(
+                        AdapterAccess.field(map, "gregtech.api.recipe.RecipeMap", "unlocalizedName", false), 0));
+                } catch (RuntimeException | LinkageError ignored) {
+                    // Other NEI versions can still be selected by unique name or handler ID.
+                }
+            }
             data.add(entry);
         }
         result.add("handlers", data); result.addProperty("handlerCount", list.size());

@@ -99,6 +99,20 @@ public final class AeDataAdapter {
     static void require(Object target, String type) {
         if (!ExpandedGuiApi.is(target, type)) throw new BridgeException("unsupported", "Current screen/container is not " + type.substring(type.lastIndexOf('.') + 1));
     }
+    public static JsonArray supportedScopes(Object screen) {
+        JsonArray scopes = new JsonArray();
+        if (ExpandedGuiApi.is(screen, GUI + "GuiPatternTerm")) scopes.add("pattern");
+        if (ExpandedGuiApi.is(screen, GUI + "GuiCellWorkbench")) scopes.add("cell_config");
+        if (ExpandedGuiApi.is(screen, GUI + "GuiMEMonitorable")) scopes.add("terminal");
+        if (ExpandedGuiApi.is(screen, GUI + "GuiCraftConfirm")) scopes.add("preview");
+        if (ExpandedGuiApi.is(screen, GUI + "GuiCraftingCPU")) scopes.add("cpu");
+        if (ExpandedGuiApi.is(screen, "com.glodblock.github.client.gui.GuiLevelTerminal")) scopes.add("requests");
+        if (ExpandedGuiApi.is(screen, GUI + "GuiInterfaceTerminal")) scopes.add("interfaces");
+        if (ExpandedGuiApi.is(screen, GUI + "GuiInterface") || ExpandedGuiApi.is(screen, GUI + "GuiStorageBus")
+                || ExpandedGuiApi.is(screen, GUI + "GuiPriority")) scopes.add("configuration");
+        return scopes;
+    }
+
     static List<?> terminalView(Object screen) {
         require(screen, GUI + "GuiMEMonitorable");
         Object repo = ExpandedGuiApi.field(screen, GUI + "GuiMEMonitorable", "repo");

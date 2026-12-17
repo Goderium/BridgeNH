@@ -62,6 +62,28 @@ public final class OperationPolicySelfTest {
             configReplacement(file);
             OperationPolicies p = new OperationPolicies(); p.initialize(file); p.bind("sp:actual-folder", "renamable title");
             check("survival".equals(p.selected().get("mode").getAsString()));
+            for (String mode : new String[]{"survival","survival_efficient","creative","full"}) {
+                p.update(json("{mode:'" + mode + "',movement:'tp',readOnly:false}"));
+                boolean actualCreative = mode.equals("creative") || mode.equals("full");
+                for (String goal : new String[]{"inventory.deliver","interact.open","move.arrive","nei.recipe","nei.remove"}) {
+                    OperationPolicyRules.check("goal.v1.run",json("{goal:'"+goal+"'}"),p,true,actualCreative,true);
+                    checks++;
+                }
+                for (String goal : new String[]{"ae.host","ae.craft","ae.setup","gui.set"}) {
+                    String lane = goal.equals("ae.host") ? "goal.v1.read" : "goal.v1.submit";
+                    JsonObject args = json("{goal:'"+goal+"'}");
+                    if ("survival".equals(mode)) denied(() -> OperationPolicyRules.check(lane,args,p,true,false,true),"policy_denied");
+                    else { OperationPolicyRules.check(lane,args,p,true,actualCreative,true); checks++; }
+                }
+                p.update(json("{readOnly:true}"));
+                OperationPolicyRules.check("goal.v1.read",json("{goal:'inventory.slots'}"),p,true,actualCreative,true); checks++;
+                OperationPolicyRules.check("goal.v1.control",json("{goal:'task.handoff'}"),p,true,actualCreative,true); checks++;
+                denied(() -> OperationPolicyRules.check("goal.v1.control",json("{goal:'task.insert',next:{goal:'move.arrive'}}"),p,true,actualCreative,true),"policy_denied");
+                denied(() -> OperationPolicyRules.check("goal.v1.run",json("{goal:'inventory.deliver'}"),p,true,actualCreative,true),"policy_denied");
+                denied(() -> OperationPolicyRules.check("goal.v1.read",json("{goal:'ae.craft'}"),p,true,actualCreative,true),"policy_denied");
+            }
+            p.update(json("{mode:'survival',movement:'path',readOnly:false}"));
+            denied(() -> OperationPolicyRules.check("goal.v1.run",json("{goal:'interact.open'}"),p,true,false,true),"policy_denied");
             OperationPolicyRules.check("survival.food", new JsonObject(), p, false, false, false); checks++;
             denied(() -> OperationPolicyRules.check("survival.food", new JsonObject(), p, true, true, true), "policy_denied");
             p.update(json("{readOnly:true}"));

@@ -32,6 +32,10 @@ public final class NeiViewSelfTest {
     private static JsonObject detail(String target) { JsonObject args = args("detail"); args.addProperty("target", target); return args; }
     private static JsonObject read(Object screen, JsonObject args) { return NeiViewAdapter.read(screen, null, args, "fixture-session", generous()); }
     private static void verify() {
+        check(NeiDetailAdapter.array(Arrays.asList(2,3)).size()==2, "public list model");
+        check(NeiDetailAdapter.array(new int[]{4,5}).get(1).equals(5), "public array model");
+        check(NeiDetailAdapter.array(null).isEmpty(), "absent optional model");
+        expect("adapter_error", () -> NeiDetailAdapter.array("not a collection"));
         StructuredInfoSelfTest.FakeItem item = new StructuredInfoSelfTest.FakeItem(); ItemStack stack = new ItemStack(item, 3, 7);
         stack.setTagCompound(new NBTTagCompound()); stack.getTagCompound().setString("fixture", "real NEI NBT");
         final List<Integer> requested = new ArrayList<Integer>();

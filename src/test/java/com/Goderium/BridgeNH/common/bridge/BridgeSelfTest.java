@@ -133,6 +133,7 @@ public class BridgeSelfTest {
 
     public static void main(String[] args) throws Exception {
         checks += OperationPolicySelfTest.run();
+        checks += GoalTasksSelfTest.run();
         WorldScanTests.coldProbe();
         schedulerTests();
         renderQueueTests();

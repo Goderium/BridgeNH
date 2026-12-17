@@ -1,0 +1,101 @@
+package com.Goderium.BridgeNH.common.bridge;
+
+import com.Goderium.BridgeNH.client.nei.NeiControlAdapter;
+import com.Goderium.BridgeNH.util.BridgeException;
+import com.Goderium.BridgeNH.util.JsonData;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import net.minecraft.client.Minecraft;
+
+import static com.Goderium.BridgeNH.common.bridge.NativeGoals.flag;
+import static com.Goderium.BridgeNH.common.bridge.NativeGoals.object;
+import static com.Goderium.BridgeNH.common.bridge.NativeGoals.require;
+import static com.Goderium.BridgeNH.common.bridge.NativeGoals.text;
+
+/** Select an actual NEI handler on the client. No recipe database or guessed machine IDs. */
+final class RecipeGoals {
+    private final NativeGoals ops;
+    RecipeGoals(NativeGoals ops) { this.ops=ops; }
+
+    static int handler(JsonObject navigation, String machine) {
+        int found=-1;
+        for (JsonElement value:navigation.getAsJsonArray("handlers")) {
+            JsonObject entry=value.getAsJsonObject();
+            if (machine.equals(text(entry,"id")) || machine.equals(text(entry,"name")) || machine.equals(text(entry,"recipeMap"))) {
+                require(found<0,"Ambiguous handler. Use the GT recipe map key or unique name.");
+                found=entry.get("index").getAsInt();
+            }
+        }
+        require(!flag(navigation,"hasMore"),"Handler list exceeds the native search bound.");
+        if (found<0) throw new BridgeException("not_found","No matching recipe handler for this output.");
+        return found;
+    }
+
+    static void verifyOutput(JsonObject recipe, JsonObject args) {
+        JsonObject gt=recipe.getAsJsonObject("gregTech");
+        if (gt==null) return;
+        require(gt.has("items") && gt.getAsJsonObject("items").has("outputs"),"GT outputs unavailable.");
+        JsonObject outputs=gt.getAsJsonObject("items").getAsJsonObject("outputs");
+        for (JsonElement e : outputs.getAsJsonArray("entries")) {
+            JsonElement item=e.getAsJsonObject().get("stack");
+            if (item==null || !item.isJsonObject()) continue;
+            JsonObject stack=item.getAsJsonObject();
+            if (text(args,"item").equals(text(stack,"registryName")) && stack.has("metadata")
+                    && stack.get("metadata").getAsInt()==(args.has("meta") ? args.get("meta").getAsInt() : 0)) return;
+        }
+        throw new BridgeException("recipe_mismatch","First GT recipe has a different output. Inspect variants before bookmarking.");
+    }
+
+    private String group(String ref) {
+        String key=ops.job.args.get("owner").getAsString()+"/"+ops.context.get("epoch")+"/"+ref;
+        return "goal-"+UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+    }
+
+    JsonObject run(JsonObject args) throws Exception {
+        if (ops.client(ops::screen).isEmpty()) ops.write("gui.open_inventory",object());
+        String screen=ops.client(ops::screen);
+        if ("nei.remove".equals(text(args,"goal"))) {
+            String ref=GoalTasks.id(args,"groupRef");
+            JsonObject view=ops.step("nei.bookmarks",object("screenId",screen,"limit",1));
+            JsonObject result=ops.write("nei.bookmark_action",object("screenId",screen,"contextToken",view.get("contextToken"),
+                "action","cleanup","taskId",group(ref)));
+            require(flag(result,"cleanupComplete") && flag(result,"verifiedInMemory"),"Bookmark cleanup needs inspection.");
+            result.addProperty("groupRef",ref);
+            return result;
+        }
+        String machine=GoalTasks.id(args,"machine");
+        JsonObject opened=ops.write("nei.open",object("screenId",screen,"mode","crafting","source","registry",
+            "registryName",args.get("item"),"metadata",args.has("meta")?args.get("meta").getAsInt():0));
+        require(flag(opened,"opened"),"NEI did not open a recipe.");
+        String current=ops.client(ops::screen);
+        int index=handler(ops.client(() -> NeiControlAdapter.navigation(Minecraft.getMinecraft().currentScreen,0,128)),machine);
+        ops.write("nei.navigate",object("screenId",current,"action","handler","index",index));
+        String selected=ops.client(ops::screen);
+        JsonObject data=ops.await(() -> ops.step("nei.inspect",object("screenId",selected,"limit",1)),v -> {
+            JsonObject h=v.getAsJsonObject("handler");
+            if (v.getAsJsonArray("recipes").size()==0) return false;
+            JsonObject recipe=v.getAsJsonArray("recipes").get(0).getAsJsonObject();
+            JsonObject gt=recipe.getAsJsonObject("gregTech");
+            JsonObject map=gt==null ? null : gt.getAsJsonObject("recipeMap");
+            return machine.equals(text(h,"id")) || machine.equals(text(h,"name"))
+                || map!=null && machine.equals(text(map,"unlocalizedName"));
+        });
+        JsonObject selectedRecipe=data.getAsJsonArray("recipes").get(0).getAsJsonObject();
+        verifyOutput(selectedRecipe,args);
+        data.addProperty("machine",machine);
+        if (flag(args,"bookmark")) {
+            String ref=GoalTasks.id(args,"requestId");
+            JsonObject recipe=data.getAsJsonArray("recipes").get(0).getAsJsonObject();
+            JsonObject created=ops.write("nei.navigate",object("screenId",selected,"action","bookmark",
+                "index",recipe.get("recipeIndex"),"retention","temporary","taskId",group(ref)));
+            data.add("bookmark",created);
+            require(created.has("newEntryIds") && created.getAsJsonArray("newEntryIds").size()>0,
+                "No new temporary group was created. Existing bookmarks are not adopted.");
+            data.addProperty("groupRef",ref);
+            data.addProperty("savedItemCount",created.getAsJsonArray("newEntryIds").size());
+        }
+        return data;
+    }
+}

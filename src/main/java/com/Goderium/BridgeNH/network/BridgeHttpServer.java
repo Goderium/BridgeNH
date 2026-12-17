@@ -147,7 +147,11 @@ public class BridgeHttpServer {
             catch (RuntimeException error) { throw new BridgeException("invalid_request", "Expected a JSON request object."); }
             id = JsonData.string(request, "requestId");
             if (id.isEmpty() || id.length() > 128) throw new BridgeException("invalid_request", "requestId must contain 1 through 128 characters.");
-            if (!cancel && !permit)
+            // Reserve HTTP workers for cancellation and handoff even while two calls wait.
+            if (!cancel && !permit && !("goal.v1.control".equals(JsonData.string(request, "operation"))
+                    && request.has("args") && request.get("args").isJsonObject()
+                    && java.util.Arrays.asList("task.stop", "task.handoff", "task.progress").contains(
+                        JsonData.string(request.getAsJsonObject("args"), "goal"))))
                 throw new BridgeException("busy", "At most two game requests may wait at once; retry later with a new requestId.");
             if (cancel) {
                 JsonObject data = new JsonObject();
