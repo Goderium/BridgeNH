@@ -21,6 +21,30 @@ public final class OperationPolicySelfTest {
         try { action.run(); throw new AssertionError("Expected " + code); }
         catch (BridgeException failure) { check(code.equals(failure.code)); }
     }
+    private static void configReplacement(Path file) throws Exception {
+        int[] attempts = {0};
+        byte[] initial = LocalJsonConfig.write(file, null, json("{mode:'survival'}"), 1024, (source, target) -> {
+            if (++attempts[0] < 3) throw new java.nio.file.AccessDeniedException("fixture");
+            Files.move(source, target);
+        });
+        check(attempts[0] == 3 && java.util.Arrays.equals(initial, Files.readAllBytes(file)));
+        attempts[0] = 0;
+        denied(() -> LocalJsonConfig.write(file, initial, json("{mode:'full'}"), 1024, (source, target) -> {
+            attempts[0]++;
+            throw new java.nio.file.AccessDeniedException("fixture");
+        }), "config_write_failed");
+        check(attempts[0] == 4 && java.util.Arrays.equals(initial, Files.readAllBytes(file)));
+        byte[] edit = "{}".getBytes(StandardCharsets.UTF_8);
+        attempts[0] = 0;
+        denied(() -> LocalJsonConfig.write(file, initial, json("{mode:'full'}"), 1024, (source, target) -> {
+            attempts[0]++;
+            Files.write(target, edit);
+            throw new java.nio.file.AccessDeniedException("fixture");
+        }), "config_changed");
+        check(attempts[0] == 1 && java.util.Arrays.equals(edit, Files.readAllBytes(file)));
+        Files.delete(file);
+    }
+
     public static int run() throws Exception {
         com.Goderium.BridgeNH.client.control.ReferenceGuard refs = new com.Goderium.BridgeNH.client.control.ReferenceGuard();
         Object world = new Object();
@@ -35,6 +59,7 @@ public final class OperationPolicySelfTest {
         denied(() -> refs.requireContext(ref, "fixture", 4), "stale_reference");
         Path folder = Files.createTempDirectory("mcb-policy-test-"), file = folder.resolve("policies.json");
         try {
+            configReplacement(file);
             OperationPolicies p = new OperationPolicies(); p.initialize(file); p.bind("sp:actual-folder", "renamable title");
             check("survival".equals(p.selected().get("mode").getAsString()));
             OperationPolicyRules.check("survival.food", new JsonObject(), p, false, false, false); checks++;
