@@ -98,6 +98,13 @@ public class NeiControlAdapter {
         else throw new BridgeException("invalid_args", "Unknown NEI navigation action.");
     }
 
+    public static Object handlerAt(Object screen, int index) {
+        Object list=AdapterAccess.field(screen,GUI,"currenthandlers",false);
+        if (!(list instanceof List<?>) || index<0 || index>=((List<?>)list).size())
+            throw new BridgeException("stale_screen","The selected recipe handler is no longer present.");
+        return ((List<?>)list).get(index);
+    }
+
     /** Identity/page information for inspection and control replies; current handler list only. */
     public static JsonObject navigation(Object screen, int offset, int limit) {
         if (AdapterAccess.type(screen, GUI) == null) throw new BridgeException("unsupported", "Current screen is not a NEI GuiRecipe.");

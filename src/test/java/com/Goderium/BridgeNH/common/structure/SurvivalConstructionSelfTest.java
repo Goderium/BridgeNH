@@ -208,10 +208,14 @@ public final class SurvivalConstructionSelfTest {
     }
     private static void placementStages() throws Exception {
         for (boolean creative : new boolean[] {false, true}) try (Harness harness = new Harness()) {
-            PlacementFixture fixture = new PlacementFixture(harness, creative);
-            GuardedContext.Result result = SurvivalConstructionAdapter.dispatchPlacement(harness.client, harness.server, fixture.control, fixture);
-            check(fixture.places == 1 && result.data.get("serverConfirmed").getAsBoolean() == !creative, "One native placement has authoritative confirmation only on actual survival path");
-            check(creative ? fixture.beforeReads == 0 && fixture.afterReads == 0 : fixture.beforeReads == 2 && fixture.afterReads == 2, "Creative preserves local path; survival requires fresh server before/after barriers");
+            for (boolean integrated : new boolean[]{true,false}) {
+                PlacementFixture fixture=new PlacementFixture(harness,creative);
+                fixture.integrated=integrated;
+                GuardedContext.Result result=SurvivalConstructionAdapter.dispatchPlacement(harness.client,harness.server,fixture.control,fixture);
+                boolean expected=integrated || !creative;
+                check(fixture.places==1 && result.data.get("serverConfirmed").getAsBoolean()==expected,"one native placement, correct confirmation path");
+                check(fixture.beforeReads==(expected?2:0) && fixture.afterReads==(expected?2:0),"integrated creative and survival wait for both barriers");
+            }
         }
     }
     private static void localPlacementOutcomes() throws Exception {
@@ -281,12 +285,13 @@ public final class SurvivalConstructionSelfTest {
     private static final class PlacementFixture implements SurvivalConstructionAdapter.PlacementStages {
         final Harness harness;
         final boolean creative;
+        boolean integrated;
         final OwnedBlockReplacement.Control control = new OwnedBlockReplacement.Control();
         int places, beforeReads, afterReads; JsonElement accepted;
         PlacementFixture(Harness harness, boolean creative) { this.harness = harness; this.creative = creative; }
         public GuardedContext.Result prepare(SurvivalConstructionAdapter.State state) {
             owner(false); state.before = snapshot();
-            if (!creative) return null;
+            if (!creative || SurvivalConstructionAdapter.verifyPlacement(integrated,new JsonObject())) return null;
             places++; state.receipt.addProperty("serverConfirmed", false); return new GuardedContext.Result(state.receipt, null);
         }
         public boolean before(SurvivalConstructionAdapter.State state) { owner(true); return ++beforeReads >= 2; }

@@ -1,6 +1,9 @@
 package com.Goderium.BridgeNH.common.bridge;
 
 import com.Goderium.BridgeNH.util.BridgeException;
+import com.Goderium.BridgeNH.client.gui.ExpandedGuiApi;
+import com.Goderium.BridgeNH.common.ae.AePartAdapter;
+import net.minecraft.client.Minecraft;
 import com.Goderium.BridgeNH.util.JsonData;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -177,6 +180,53 @@ final class AeGoals {
         args.addProperty("action",action);
         for (Map.Entry<String,JsonElement> e:extra.entrySet()) args.add(e.getKey(),e.getValue());
         return action.equals("status") ? ops.step("ae.order",args) : ops.write("ae.order",args);
+    }
+
+    /** Resolve visible parts on the client admission tick. The existing ray and owner checks
+     * still verify the resolved part before use and before order submission. */
+    static JsonObject resolveAt(Minecraft client, JsonObject target, JsonObject effects) {
+        boolean craft="ae.craft".equals(text(target,"goal"));
+        if (!craft && !"interact.open".equals(text(target,"goal"))) return target;
+        JsonObject pos=point(target);
+        int x=pos.get("x").getAsInt(),y=pos.get("y").getAsInt(),z=pos.get("z").getAsInt();
+        if (!client.theWorld.blockExists(x,y,z)) {
+            if (!craft && target.has("stand")) return target;
+            throw new BridgeException("chunk_unloaded","Observe the loaded target before selecting a face.");
+        }
+        JsonObject observed=new JsonObject();
+        if (ExpandedGuiApi.is(client.theWorld.getTileEntity(x,y,z),AePartAdapter.HOST)) {
+            JsonArray terminals=new JsonArray();
+            observed.add("parts",AePartAdapter.parts(client.theWorld,x,y,z,terminals));
+            observed.add("terminalParts",terminals);
+        }
+        return resolvePart(target,observed,effects,craft);
+    }
+
+    /** Keep the original task declaration immutable for deduplication. */
+    static JsonObject resolvePart(JsonObject target, JsonObject inspected, JsonObject effects, boolean craft) {
+        JsonArray mounted=new JsonArray();
+        if (inspected.has("parts")) for (JsonElement e:inspected.getAsJsonArray("parts"))
+            if (JsonData.integer(e.getAsJsonObject(),"side",0,6)<6) mounted.add(e);
+        JsonArray terminals=inspected.getAsJsonArray("terminalParts");
+        JsonArray options=craft ? (terminals==null ? new JsonArray() : terminals) : mounted;
+        if (target.has("part")) {
+            for (JsonElement e:options) if (e.equals(target.get("part"))) return target;
+            throw new BridgeException("stale_reference",
+                "Mounted part changed. Read observe.at and select a current part.");
+        }
+        if (options.size()==0) {
+            if (craft && inspected.has("parts"))
+                throw new BridgeException("terminal_missing","No mounted ME terminal at this position.");
+            return target;
+        }
+        if (options.size()!=1) {
+            effects.add("parts",options.deepCopy());
+            throw new BridgeException("ambiguous_part",
+                "Select one mounted face using part={side,registryName,metadata}. Observe the block for current identities.");
+        }
+        JsonObject resolved=target.deepCopy();
+        resolved.add("part",options.get(0).deepCopy());
+        return resolved;
     }
 
     JsonObject craft() throws Exception {

@@ -104,7 +104,7 @@ final class NativeGoals {
             GoalTasks.id(args,"item");
             if (args.has("meta")) JsonData.integer(args,"meta",0,32767);
         }
-        if (goal.equals("nei.recipe")) GoalTasks.id(args,"machine");
+        if (goal.equals("nei.recipe") && (args.has("machine") || flag(args,"bookmark"))) GoalTasks.id(args,"machine");
         if (args.has("part")) {
             require(args.get("part").isJsonObject(), "Expected an ME part identity.");
             JsonObject part=args.getAsJsonObject("part");
@@ -170,15 +170,55 @@ final class NativeGoals {
         return result;
     }
 
+    JsonObject bookmark(JsonObject action,Object handler) throws ExecutionException, InterruptedException {
+        return bridge.bookmarkGoal(job,action,handler,effects);
+    }
+
+    <T> T observeChest(boolean server,Callable<T> local,java.util.function.Function<EntityPlayerMP,T> remote)
+            throws ExecutionException, InterruptedException {
+        return bridge.goalObservation(job,server,() -> server ? remote.apply(bridge.goalServerPlayer()) : local.call());
+    }
+
+    final JsonObject effects = new JsonObject();
+    ChestDelivery delivery;
+
+    private JsonObject reconcile() {
+        if (delivery != null) delivery.reconcile();
+        try {
+            JsonObject observed = bridge.goalObservation(job, false, () -> {
+                Minecraft mc = Minecraft.getMinecraft();
+                String id = screen();
+                JsonObject state = object("screenId",id,"screenOpen",!id.isEmpty(),
+                    "cursorEmpty",mc.thePlayer.inventory.getItemStack()==null);
+                if (!id.isEmpty()) {
+                    state.addProperty("screen",mc.currentScreen.getClass().getName());
+                    if (mc.thePlayer.openContainer != null) state.addProperty("windowId",mc.thePlayer.openContainer.windowId);
+                }
+                return state;
+            });
+            for (java.util.Map.Entry<String,JsonElement> e:observed.entrySet()) effects.add(e.getKey(),e.getValue());
+        } catch (Exception | LinkageError unavailable) {
+            effects.addProperty("readback","unavailable");
+            if (unavailable instanceof InterruptedException) Thread.currentThread().interrupt();
+        }
+        return effects;
+    }
+
     JsonObject execute(JsonObject args) throws Exception {
+        job.readback = this::reconcile;
         validate(args);
-        bridge.startGoal(job,args);
+        args=bridge.startGoal(job,args,effects);
         String goal = JsonData.string(args,"goal");
         JsonObject result;
         switch (goal) {
             case "move.arrive": result = teleport(args); break;
             case "interact.open":
-                if (args.has("stand")) { close(); teleport(args.getAsJsonObject("stand")); }
+                if (args.has("stand")) {
+                    close();
+                    teleport(args.getAsJsonObject("stand"));
+                    JsonObject moved=args;
+                    args=client(() -> AeGoals.resolveAt(Minecraft.getMinecraft(),moved,effects));
+                }
                 result = open(args);
                 if ("net.minecraft.client.gui.inventory.GuiChest".equals(text(result,"screen")))
                     result = new ChestDelivery(this).synchronizedWindow(args, result);
@@ -192,12 +232,16 @@ final class NativeGoals {
                     if (args.has(key)) host.add(key,args.get(key));
                 result = new AeGoals(this,host).configure();
                 break;
-            case "inventory.deliver": result = new ChestDelivery(this).deliver(args); break;
+            case "inventory.deliver":
+                delivery = new ChestDelivery(this);
+                result = delivery.deliver(args);
+                break;
             case "nei.recipe": case "nei.remove": result = new RecipeGoals(this).run(args); break;
             case "ae.setup": result = new AeGoals(this,args).configure(); break;
             case "ae.craft": result = new AeGoals(this,args).craft(); break;
             default: throw new BridgeException("invalid_args","Unknown write goal.");
         }
+        if (args.has("part")) result.add("part",args.get("part"));
         result.addProperty("goal",goal);
         return result;
     }
@@ -263,6 +307,7 @@ final class NativeGoals {
         });
         if (slot >= 0) write("player.hotbar",object("slot",slot));
         JsonObject block = point(target);
+        effects.add("openTarget",block.deepCopy());
         if (target.has("part")) {
             JsonObject observed = step("world.inspect",point(target));
             JsonArray sides = new JsonArray();

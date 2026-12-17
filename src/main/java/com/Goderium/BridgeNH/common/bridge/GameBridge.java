@@ -522,8 +522,22 @@ public class GameBridge {
             throw new BridgeException("stale_reference", "Actor changed during goal.");
     }
 
-    void startGoal(GoalTasks.Job job, JsonObject args) throws ExecutionException, InterruptedException {
-        goalTick(job, false, () -> {
+    // A cancelled action cannot issue more steps. Observe only the original actor and world.
+    <T> T goalObservation(GoalTasks.Job job, boolean server, java.util.concurrent.Callable<T> read)
+            throws ExecutionException, InterruptedException {
+        GameQueue queue = server ? serverQueue : clientQueue;
+        return queue.await(queue.submit(() -> {
+            JsonObject ctx = job.args.getAsJsonObject("context");
+            if (ctx.get("epoch").getAsLong() != references.epoch()
+                    || !sessionId.equals(ctx.get("expectedSessionId").getAsString()))
+                throw new BridgeException("stale_reference", "World changed before readback.");
+            if (!server) checkGoalActor(job);
+            return read.call();
+        }, 500), 500);
+    }
+
+    JsonObject startGoal(GoalTasks.Job job, JsonObject args, JsonObject effects) throws ExecutionException, InterruptedException {
+        return goalTick(job, false, () -> {
             Minecraft mc = Minecraft.getMinecraft();
             refreshServerContext(mc);
             job.check();
@@ -531,9 +545,10 @@ public class GameBridge {
                 mc.thePlayer.capabilities.isCreativeMode, canTeleport(mc));
             if (job.args == args)
                 com.Goderium.BridgeNH.client.control.ReferenceGuard.checkTarget(mc, args.getAsJsonObject("guard"), identifyScreen(mc.currentScreen));
+            JsonObject selected=AeGoals.resolveAt(mc,args,effects);
             if (!background.active(mc)) localControl("background", true);
             if (!background.active(mc)) throw new BridgeException("background_required", "Takeover was not established.");
-            return null;
+            return selected;
         });
     }
 
@@ -545,6 +560,24 @@ public class GameBridge {
         long release = job.args.getAsJsonObject("context").get("release").getAsLong();
         JsonObject checked = prepare(operation, args, token, release, null, job);
         return dispatch(operation, checked, token);
+    }
+
+    JsonObject bookmarkGoal(GoalTasks.Job job, JsonObject args, Object handler, JsonObject evidence)
+            throws ExecutionException, InterruptedException {
+        GameQueue.Control token = new GameQueue.Control();
+        token.guardExecution(job::check);
+        long release=job.args.getAsJsonObject("context").get("release").getAsLong();
+        JsonObject checked=prepare("nei.navigate",args,token,release,null,job);
+        return goalTick(job,false,() -> {
+            token.checkExecution();
+            Minecraft mc=Minecraft.getMinecraft();
+            GuiScreen screen=requireGui(mc,checked);
+            NeiControlAdapter.validateNavigation(checked);
+            if (!background.active(mc) || !NeiOverlayAdapter.ready(screen,handler,checked.get("index").getAsInt()))
+                throw new BridgeException("stale_screen","Bookmark control changed before dispatch. Inspect the active recipe.");
+            job.markWrite();
+            return neiBookmarks.addObservedRecipe(screen,mc.theWorld,checked,evidence);
+        });
     }
 
     EntityPlayerMP goalServerPlayer() { return (EntityPlayerMP) operationPlayer(true); }
@@ -4818,7 +4851,9 @@ public class GameBridge {
         NativePlacementAdapter.Plan plan;
         SurvivalConstructionAdapter.Inventory before;
         OwnedBlockReplacement.InventorySnapshot prepared;
-        @Override boolean acceptsCreative() { return args.has("attachmentBinding") || args.has("expectedPlacementFacing"); }
+        @Override boolean acceptsCreative() {
+            return SurvivalConstructionAdapter.verifyPlacement(serverContext != null,args);
+        }
         SurvivalPlacementStages(JsonObject args, GuardedContext guard) {
             super(args, guard, args.has("dimension") ? JsonData.integer(args, "dimension", Integer.MIN_VALUE, Integer.MAX_VALUE)
                     : serverContext == null ? Integer.MIN_VALUE : serverContext.dimension);
@@ -4923,13 +4958,14 @@ public class GameBridge {
             if (gt != null) target.description.add("gregtech", gt); state.receipt.add("serverTarget", target.description);
             state.receipt.addProperty("serverConfirmed", true); state.receipt.addProperty("serverConsumptionConfirmed", true);
             state.receipt.addProperty("serverSourceConsumption", plan.creative ? 0 : 1); state.receipt.addProperty("outcomeUnknown", false);
-            if (plan.binding != null) {
-                state.receipt.addProperty("attachmentBindingVerified", true); state.receipt.addProperty("allPlayerSlots", 41);
-                state.receipt.addProperty("fullNbtConservation", true);
+            if (plan.binding != null) state.receipt.addProperty("attachmentBindingVerified", true);
+            if (plan.creative || plan.binding != null) {
+                state.receipt.addProperty("allPlayerSlots",prepared.slots.length);
+                state.receipt.addProperty("fullNbtConservation",true);
             }
             state.receipt.addProperty("lastCheckpoint", "server_after_place_confirmed"); state.receipt.addProperty("afterBarrierComplete", true);
             state.receipt.addProperty("completion", plan.creative
-                    ? "One exact-bound native creative placement is server-confirmed with all 41 player Stack/NBT preserved. Machine identity and structure formation remain separate checks."
+                    ? "One native creative placement is server-confirmed with all player Stack/NBT preserved. Machine identity and structure formation remain separate checks."
                     : "One actual native survival placement is confirmed by the loaded server ItemBlock identity and exact source decrement of one; all other server Stack/NBT are preserved. Machine-specific identity and structure formation remain separate checks.");
             World world = player.worldObj;
             state.receipt.add("serverPlacementObservation", PlacementAfterObservation.read(sessionId, playerId,

@@ -111,6 +111,10 @@ final class ChestDelivery {
             Frame authority=nativeOps.server(p -> read(p,true));
             Frame observed=nativeOps.client(this::local);
             if (authority.same(observed) && check.test(authority)) return authority;
+            if (last!=null && last.get("windowId").getAsInt()==window) {
+                last.add("server",summary(authority,lastSlot));
+                last.add("client",summary(observed,lastSlot));
+            }
             Thread.sleep(35);
         } while (System.nanoTime()<end);
         throw new BridgeException("inventory_sync_unknown","No matching client/server inventory. Read back before continuing.");
@@ -118,6 +122,7 @@ final class ChestDelivery {
 
     private Frame bind(JsonObject target, JsonObject gui) throws Exception {
         block=point(target);
+        lastSlot=-1;
         window=JsonData.integer(gui,"windowId",1,255);
         screen=JsonData.string(gui,"screenId");
         return sync(f -> f.cursor==0);
@@ -132,17 +137,70 @@ final class ChestDelivery {
         return result;
     }
 
-    private Frame click(Frame before, int slot, int button, int mode, int expectedSlot, int expectedCursor,
-            int expectedPlayer, int expectedChest) throws Exception {
-        nativeOps.client(() -> {
-            require(local().same(before),"Chest changed before click.");
-            Minecraft mc=Minecraft.getMinecraft();
-            nativeOps.job.markWrite();
-            mc.playerController.windowClick(window,slot,button,mode,mc.thePlayer);
-            return null;
-        });
-        return sync(f -> f.counts[slot]==expectedSlot && f.cursor==expectedCursor
-            && f.count(true)==expectedPlayer && f.count(false)==expectedChest);
+    private final JsonArray clicks = new JsonArray();
+    private int sourceIndex = -1;
+    private int clickIndex;
+    private JsonObject last;
+    private int lastSlot = -1;
+
+    static JsonObject summary(Frame f, int slot) {
+        JsonObject counts = object("player",f.count(true),"chest",f.count(false),"cursor",f.cursor);
+        if (slot>=0 && slot<f.counts.length) counts.addProperty("slotCount",f.counts[slot]);
+        return counts;
+    }
+
+    private Frame readServer(EntityPlayer player) {
+        require(player.getUniqueID().toString().equals(nativeOps.context.get("actor").getAsString())
+            && player.dimension==nativeOps.context.get("dimension").getAsInt() && !player.isDead, "Actor changed.");
+        return read(player,true);
+    }
+
+    void reconcile() {
+        JsonObject effects=nativeOps.effects;
+        effects.addProperty("sourceIndex",sourceIndex);
+        effects.addProperty("clickCount",clickIndex);
+        if (last!=null && last.get("windowId").getAsInt()==window) effects.add("lastClick",last);
+        effects.add("clicks",clicks);
+        if (block==null) return;
+        effects.add("chest",block);
+        effects.addProperty("observedWindow",window);
+        for (boolean server : new boolean[]{true,false}) {
+            String side=server?"serverCounts":"clientCounts";
+            try {
+                Frame value=nativeOps.observeChest(server,this::local,this::readServer);
+                effects.add(side,summary(value,lastSlot));
+            } catch (Exception | LinkageError unavailable) {
+                effects.addProperty(side,"unavailable");
+                if (unavailable instanceof InterruptedException) Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private Frame localClick(Frame before,int slot,int button,int mode,int count,int cursor,int player,int chest) {
+        require(local().same(before),"Chest changed before click.");
+        lastSlot=slot;
+        last=object("number",++clickIndex,"sourceIndex",sourceIndex,"windowId",window,"slot",slot,
+            "method",mode==1?"shift":button==1?"right":"left",
+            "expected",object("slotCount",count,"cursor",cursor,"player",player,"chest",chest));
+        if (clicks.size()==64) clicks.remove(0);
+        clicks.add(last);
+        Minecraft mc=Minecraft.getMinecraft();
+        nativeOps.job.markWrite();
+        mc.playerController.windowClick(window,slot,button,mode,mc.thePlayer);
+        Frame after=local();
+        last.add("predicted",summary(after,slot));
+        if (after.counts[slot]!=count || after.cursor!=cursor || after.count(true)!=player || after.count(false)!=chest)
+            throw new BridgeException("inventory_sync_unknown","Local split diverged. Inspect the original window before continuing.");
+        return after;
+    }
+
+    // A pickup and its cursor drain must share a client callback. Waiting a tick here
+    // lets a GUI hook consume the cursor before the destination click can run.
+    private Frame exchange(Frame f,boolean deposit,int quantity,int limit) throws Exception {
+        Frame predicted=nativeOps.client(() -> transfer(f,deposit,quantity,limit,this::localClick));
+        Frame confirmed=sync(predicted::same);
+        last.addProperty("serverConfirmed",true);
+        return confirmed;
     }
 
     static int capacity(Frame frame, boolean deposit, int maxStack) {
@@ -180,7 +238,16 @@ final class ChestDelivery {
         if (quantity == 0) return f;
         int slot = source(f.counts, deposit ? f.split : 0, deposit ? f.counts.length : f.split, quantity);
         require(slot >= 0, "Insufficient exact untagged items.");
-        return transfer(f,deposit,quantity,stackLimit(slot),this::click);
+        int limit=stackLimit(slot);
+        require(capacity(f,deposit,limit)>=quantity,"Insufficient destination capacity.");
+        for (int left=quantity; left>0;) {
+            slot=source(f.counts,deposit ? f.split : 0,deposit ? f.counts.length : f.split,left);
+            require(slot>=0,"Insufficient exact untagged items.");
+            int part=Math.min(f.counts[slot],left);
+            f=exchange(f,deposit,part,limit);
+            left-=part;
+        }
+        return f;
     }
 
     static Frame transfer(Frame f, boolean deposit, int quantity, int maxStack, Clicks clicks) throws Exception {
@@ -203,6 +270,19 @@ final class ChestDelivery {
                 int cursor=half ? part : available;
                 if (deposit) player-=cursor; else chest-=cursor;
                 f=clicks.click(f,slot,half?1:0,0,available-cursor,cursor,player,chest);
+                // For a large split return the smaller remainder to the source first.
+                if (!half && available-part<part) {
+                    int returned=0;
+                    while (cursor>part) {
+                        returned++; cursor--;
+                        if (deposit) player++; else chest++;
+                        f=clicks.click(f,slot,1,0,returned,cursor,player,chest);
+                    }
+                    if (deposit) chest+=part; else player+=part;
+                    f=clicks.click(f,dst,0,0,part,0,player,chest);
+                    left-=part;
+                    continue;
+                }
                 int placed=0;
                 while (placed<part) {
                     int count=half ? part : 1;
@@ -226,6 +306,9 @@ final class ChestDelivery {
         JsonArray withdrawals = new JsonArray();
         for (JsonElement source:args.getAsJsonArray("sources")) {
             JsonObject target=source.getAsJsonObject();
+            sourceIndex=index;
+            last=null; block=null;
+            nativeOps.effects.addProperty("confirmedTaken",moved);
             nativeOps.job.progress("withdraw");
             Frame current;
             if (initial < 0 && args.has("windowId")) {
@@ -246,6 +329,9 @@ final class ChestDelivery {
             if (moved==take) break;
         }
         require(moved==take,"Sources exhausted. Reconcile collected items.");
+        nativeOps.effects.addProperty("confirmedTaken",moved);
+        sourceIndex=-1;
+        last=null; block=null;
         nativeOps.job.progress("deposit");
         JsonObject target=args.getAsJsonObject("to");
         Frame before=bind(target,nativeOps.open(target));
@@ -255,6 +341,6 @@ final class ChestDelivery {
             && after.cursor==0,"Delivery not balanced.");
         return object("moved",moved,"delivered",amount,"retained",take-amount,"playerBefore",initial,
             "playerAfter",after.count(true),"serverConfirmed",true,"clientConfirmed",true,"cursorEmpty",true,
-            "withdrawals",withdrawals,"destinationBefore",before.count(false),"destinationAfter",after.count(false));
+            "withdrawals",withdrawals,"clickCount",clickIndex,"clicks",clicks,"destinationBefore",before.count(false),"destinationAfter",after.count(false));
     }
 }

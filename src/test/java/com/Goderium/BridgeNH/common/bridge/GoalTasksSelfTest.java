@@ -44,7 +44,10 @@ final class GoalTasksSelfTest {
             String id = a.get("requestId").getAsString();
             executed.addLast(id);
             if ("uncertain".equals(id)) throw new BridgeException("sync_timeout","Missing acknowledgement.");
-            if ("late".equals(id)) job.stop("manual_override");
+            if ("late".equals(id)) {
+                job.readback=() -> object("screenOpen",true,"windowId",5,"cursorEmpty",true);
+                job.stop("manual_override");
+            }
             return object("serverConfirmed", true, "goal",a.get("goal"));
         }, work::addLast);
         GameQueue.Control guard = new GameQueue.Control();
@@ -102,6 +105,11 @@ final class GoalTasksSelfTest {
             JsonObject response = jobs.submit(declaration(id),guard,true);
             check(is(response,"code",id.equals("late") ? "manual_override" : "sync_timeout"));
             check(response.get("outcomeUnknown").getAsBoolean() && !response.get("replayAllowed").getAsBoolean());
+            if ("late".equals(id)) {
+                JsonObject partial=response.getAsJsonObject("partialObservation");
+                check(partial.get("screenOpen").getAsBoolean() && partial.get("windowId").getAsInt()==5);
+                check(partial.equals(jobs.control(command(id,"progress")).get("partialObservation")));
+            }
             check(work.isEmpty() && executed.remove().equals(id) && executed.isEmpty());
         }
         for (int i=0; i<33; i++) {
@@ -111,6 +119,8 @@ final class GoalTasksSelfTest {
         check(is(jobs.submit(first,guard,true),"resultExpired","true") && work.isEmpty());
         primitives();
         inventory();
+        mountedFaces();
+        splitBarrier();
         return checks;
     }
 
@@ -158,7 +168,9 @@ final class GoalTasksSelfTest {
         check(d.count(false)==37 && d.count(true)==59 && d.cursor==0);
         check(clicks.clicks==11);
         for (int n=1; n<=64; n++) {
+            int start=clicks.clicks;
             ChestDelivery.Frame partial = ChestDelivery.transfer(a,false,n,64,clicks);
+            check(clicks.clicks-start<=33);
             check(partial.count(true)==n && partial.count(false)==64-n && partial.cursor==0);
         }
         int before = clicks.clicks;
@@ -170,6 +182,66 @@ final class GoalTasksSelfTest {
                 throw new BridgeException("inventory_sync_unknown","No ack.");
             }));
         check(clicks.clicks==before+1);
+    }
+
+    private static void mountedFaces() throws Exception {
+        JsonObject north=object("side",2,"registryName","example:panel","metadata",8);
+        JsonObject south=object("side",3,"registryName","example:panel","metadata",9);
+        JsonArray parts=new JsonArray(),terminals=new JsonArray();
+        parts.add(object("side",6,"registryName","example:wire","metadata",1));
+        parts.add(north);
+        terminals.add(north);
+        JsonObject inspected=object("parts",parts,"terminalParts",terminals);
+        JsonObject goal=object("goal","ae.craft"), evidence=object();
+        check(north.equals(AeGoals.resolvePart(goal,inspected,evidence,true).get("part")) && !goal.has("part"));
+        check(north.equals(AeGoals.resolvePart(goal,inspected,evidence,false).get("part")));
+        parts.add(south);
+        denied("ambiguous_part",() -> AeGoals.resolvePart(goal,inspected,evidence,false));
+        check(evidence.getAsJsonArray("parts").size()==2);
+        check(north.equals(AeGoals.resolvePart(goal,inspected,evidence,true).get("part")));
+        terminals.add(south);
+        denied("ambiguous_part",() -> AeGoals.resolvePart(goal,inspected,evidence,true));
+        goal.add("part",south);
+        check(AeGoals.resolvePart(goal,inspected,evidence,true)==goal);
+        terminals.remove(1);
+        denied("stale_reference",() -> AeGoals.resolvePart(goal,inspected,evidence,true));
+        denied("terminal_missing",() -> AeGoals.resolvePart(object(),object("parts",parts),evidence,true));
+    }
+
+    private static void splitBarrier() throws Exception {
+        // A hotbar already holds 64. No server poll is possible until the callback drains the cursor.
+        int[] values=new int[63];
+        values[0]=64;
+        values[62]=64;
+        ChestDelivery.Frame before=new ChestDelivery.Frame(values,new String[63],27,0);
+        Chest local=new Chest();
+        ArrayDeque<ChestDelivery.Frame> frames=new ArrayDeque<>();
+        ChestDelivery.Frame end=ChestDelivery.transfer(before,false,32,64,
+            (f,slot,button,mode,count,cursor,player,chest) -> {
+                check(mode==0 && (local.clicks==0 ? slot==0 && button==1 : slot==27 && button==0));
+                ChestDelivery.Frame after=local.click(f,slot,button,mode,count,cursor,player,chest);
+                frames.add(after);
+                return after;
+            });
+        check(local.clicks==2 && frames.getFirst().cursor==32 && end.cursor==0);
+        check(end.count(true)==96 && end.count(false)==32 && end.counts[27]==32 && end.counts[62]==64);
+        check(!end.same(before) && !end.same(frames.getFirst()) && end.same(frames.getLast()));
+        JsonObject pending=ChestDelivery.summary(frames.getFirst(),0);
+        check(pending.get("cursor").getAsInt()==32 && pending.get("slotCount").getAsInt()==32);
+        int[] different=end.counts.clone();
+        different[27]=0; different[54]=32;
+        check(!end.same(new ChestDelivery.Frame(different,end.identities,27,0)));
+        // Abort immediately after pickup. Never drain by a second, unverified click.
+        int[] attempts={0};
+        denied("cancelled",() -> ChestDelivery.transfer(before,false,32,64,(f,s,b,m,n,c,p,h) -> {
+            if (f.cursor!=0) throw new BridgeException("cancelled","Stop");
+            attempts[0]++;
+            return local.click(f,s,b,m,n,c,p,h);
+        }));
+        check(attempts[0]==1);
+        Chest inverse=new Chest();
+        ChestDelivery.Frame large=ChestDelivery.transfer(before,false,63,64,inverse);
+        check(inverse.clicks==3 && large.count(true)==127 && large.count(false)==1 && large.cursor==0);
     }
 
     private static void primitives() throws Exception {
@@ -208,6 +280,15 @@ final class GoalTasksSelfTest {
         check(RecipeGoals.handler(view,"gt.recipe.example")==5);
         denied("goal_precondition", () -> RecipeGoals.handler(view,"machine"));
         check(RecipeGoals.handler(view,"two")==5);
+        check(RecipeGoals.candidates(view,"example").get(0).getAsJsonObject().get("index").getAsInt()==5);
+        String group=RecipeGoals.groupKey("owner",1,"id");
+        check(group.equals(RecipeGoals.groupKey("owner",1,"id")));
+        check(!group.equals(RecipeGoals.groupKey("owner",2,"id")) && !group.equals(RecipeGoals.groupKey("other",1,"id")));
+        JsonArray visible=new JsonArray();
+        JsonObject page=object("visibleRecipeIndices",visible);
+        check(!RecipeGoals.visible(page,7));
+        visible.add(new com.google.gson.JsonPrimitive(7));
+        check(RecipeGoals.visible(page,7) && !RecipeGoals.visible(page,0));
         view.addProperty("hasMore",true);
         denied("goal_precondition", () -> RecipeGoals.handler(view,"two"));
     }

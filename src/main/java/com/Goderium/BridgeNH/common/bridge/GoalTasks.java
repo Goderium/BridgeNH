@@ -109,11 +109,13 @@ public final class GoalTasks {
                 goal = job.completed(goal, result);
             } while (goal != null);
         } catch (Exception error) {
+            job.reconcile();
             Throwable cause = error instanceof ExecutionException ? error.getCause() : error;
             job.fail(cause instanceof BridgeException ? (BridgeException) cause :
                 new BridgeException("goal_failed", "Native step failed. Inspect state before further action."));
         } finally {
             synchronized (this) {
+                job.readback = null;
                 if (active == job) active = null;
                 retained.addLast(job);
                 if (retained.size() > 32) retained.removeFirst().discardResult();
@@ -135,9 +137,24 @@ public final class GoalTasks {
         private JsonObject result;
         private JsonArray steps = new JsonArray();
         private boolean expired;
+        // Written only by the native worker. Publish one bounded observation on failure.
+        java.util.concurrent.Callable<JsonObject> readback;
+        private JsonObject partial;
+
+        void reconcile() {
+            if (readback == null) return;
+            JsonObject observed;
+            try { observed = readback.call(); }
+            catch (Exception | LinkageError ignored) {
+                observed = NativeGoals.object("readback", "unavailable");
+                if (ignored instanceof InterruptedException) Thread.currentThread().interrupt();
+            }
+            synchronized (this) { partial = observed; }
+        }
 
         synchronized void discardResult() {
             result = null;
+            partial = null;
             steps = null;
             expired = true;
         }
@@ -235,6 +252,7 @@ public final class GoalTasks {
             if (steps != null && steps.size() > 0) out.add("steps",steps.deepCopy());
             if (result != null) out.add("result", result.deepCopy());
             if (error != null) {
+                if (partial != null) out.add("partialObservation", partial.deepCopy());
                 out.addProperty("code", error.code);
                 out.addProperty("message", error.getMessage());
                 out.addProperty("outcomeUnknown", dispatched);

@@ -45,11 +45,18 @@ public final class AePartAdapter {
         return result;
     }
     public static JsonArray parts(World world, int x, int y, int z) {
+        return parts(world,x,y,z,null);
+    }
+    public static JsonArray parts(World world, int x, int y, int z, JsonArray terminals) {
         JsonArray result = new JsonArray(); TileEntity tile = world.getTileEntity(x, y, z);
         if (!ExpandedGuiApi.is(tile, HOST)) return result;
         for (int side = 0; side < 7; side++) {
             Object part = ExpandedGuiApi.call(tile, "getPart", ForgeDirection.getOrientation(side));
-            if (part != null) result.add(identity(part, side));
+            if (part == null) continue;
+            JsonObject item = identity(part,side);
+            result.add(item);
+            if (terminals != null && side < 6 && ExpandedGuiApi.is(part, "appeng.parts.reporting.PartTerminal"))
+                terminals.add(item.deepCopy());
         }
         return result;
     }

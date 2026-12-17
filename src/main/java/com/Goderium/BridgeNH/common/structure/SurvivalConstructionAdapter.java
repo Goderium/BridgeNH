@@ -86,7 +86,7 @@ public final class SurvivalConstructionAdapter {
         GuardedContext.Result finish(State state);
     }
     public interface PlacementStages {
-        /** Unbound creative placement retains its local receipt; facing/binding constraints use server confirmation. */
+        /** Integrated creative placement uses the same confirmation barriers with zero inventory consumption. */
         GuardedContext.Result prepare(State state) throws Exception;
         boolean before(State state);
         void place(State state);
@@ -179,6 +179,10 @@ public final class SurvivalConstructionAdapter {
         } catch (ExecutionException error) { throw new Failure(state, error.getCause() == null ? error : error.getCause()); }
         catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new Failure(state, error); }
         catch (RuntimeException error) { throw error instanceof Failure ? error : new Failure(state, error); }
+    }
+
+    public static boolean verifyPlacement(boolean integrated, JsonObject args) {
+        return integrated || args.has("attachmentBinding") || args.has("expectedPlacementFacing");
     }
 
     public static GuardedContext.Result localPlacement(State state, GuardedContext guard, Supplier<JsonObject> snapshot,

@@ -110,7 +110,11 @@ public final class WorldInspectionAdapter {
                 ExpandedGuiApi.is(tile, "gregtech.api.metatileentity.BaseMetaTileEntity") || ExpandedGuiApi.is(tile, "gregtech.api.metatileentity.BaseMetaPipeEntity"));
         if (tile != null) {
             result.addProperty("tileClass", tile.getClass().getName());
-            if (ExpandedGuiApi.is(tile, AePartAdapter.HOST)) result.add("parts", AePartAdapter.parts(world, x, y, z));
+            if (ExpandedGuiApi.is(tile, AePartAdapter.HOST)) {
+                com.google.gson.JsonArray terminals = new com.google.gson.JsonArray();
+                result.add("parts", AePartAdapter.parts(world, x, y, z, terminals));
+                if (terminals.size()>0) result.add("terminalParts", terminals);
+            }
             if (developer) {
                 if (tile instanceof net.minecraft.inventory.IInventory && (coverage == null || coverage.proceed())) {
                     JsonObject inventory = JsonData.inventory((net.minecraft.inventory.IInventory) tile); result.add("inventory", inventory);

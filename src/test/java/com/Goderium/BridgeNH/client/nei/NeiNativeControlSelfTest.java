@@ -22,12 +22,20 @@ public final class NeiNativeControlSelfTest {
             public java.util.List<PositionedStack> getOtherStacks(int r){return Collections.emptyList();}
         };
         codechicken.nei.recipe.GuiRecipe screen=new codechicken.nei.recipe.GuiRecipe(handler,Collections.singletonList(7));
+        check(!NeiOverlayAdapter.ready(screen,handler,7),"handler data may precede the rendered recipe");
+        check(NeiControlAdapter.handlerAt(screen,0)==handler,"capture the actual handler instance");
         RecipeWidget widget=new RecipeWidget(new RecipeHandlerRef(handler,7));widget.x=20;widget.y=20;
         widget.buttons.add(new codechicken.nei.recipe.GuiOverlayButton(new RecipeHandlerRef(handler,7)));screen.fixtureContainer().widgets.add(widget);
         codechicken.nei.recipe.GuiOverlayButton overlay=(codechicken.nei.recipe.GuiOverlayButton)widget.buttons.get(0);
         net.minecraft.client.gui.inventory.GuiContainer destination=new net.minecraft.client.gui.inventory.GuiContainer(null) {
             protected void drawGuiContainerBackgroundLayer(float partialTicks,int mouseX,int mouseY) {}
         };
+        check(!NeiOverlayAdapter.ready(screen,new Object(),7),"a different handler instance is stale");
+        check(!NeiOverlayAdapter.ready(screen,handler,0),"original index must match the visible reference");
+        overlay.visible=false;
+        check(!NeiOverlayAdapter.ready(screen,handler,7),"hidden controls have not settled");
+        overlay.visible=true;
+        check(NeiOverlayAdapter.ready(screen,handler,7),"a later visible widget satisfies the readiness check");
         overlay.fixtureMissingMaterials=true;
         check(!overlay.canFillCraftingGrid() && NeiOverlayAdapter.nativeTransferAvailable(overlay,destination),"native pattern transfer is allowed without physical ingredients");
         overlay.handlerRef.fixtureCanTransfer=false;
@@ -48,10 +56,24 @@ public final class NeiNativeControlSelfTest {
         codechicken.nei.PanelWidget previous=codechicken.nei.ItemPanels.bookmarkPanel;
         try {
             codechicken.nei.ItemPanels.bookmarkPanel=new codechicken.nei.BookmarkPanel();
-            JsonObject saved=NeiOverlayAdapter.bookmark(screen,7,true);
+            NeiBookmarkAdapter adapter=new NeiBookmarkAdapter();
+            Object world=new Object();
+            JsonObject bookmarkArgs=new JsonObject(), evidence=new JsonObject();
+            bookmarkArgs.addProperty("taskId","example-group");
+            bookmarkArgs.addProperty("index",7);
+            JsonObject saved=adapter.addObservedRecipe(screen,world,bookmarkArgs,evidence);
+            check(evidence.getAsJsonArray("newEntryIds").size()==2 && "added".equals(evidence.get("bookmarkState").getAsString()),"track actual new members");
             check(saved.get("added").getAsBoolean() && saved.get("savedItemsComplete").getAsBoolean() && saved.get("savedItemCount").getAsInt()==2,"whole native recipe verifies actual stored ingredients and output");
             check(saved.getAsJsonArray("savedItems").get(0).getAsJsonObject().get("getAmount").getAsLong()==17,"actual saved amount retained");
             check(!NeiOverlayAdapter.bookmark(screen,7,true).get("added").getAsBoolean(),"bookmark repeated call preserves existing recipe instead of toggling off");
+            JsonObject cleanup=new JsonObject();
+            cleanup.addProperty("action","cleanup");
+            cleanup.addProperty("taskId","example-group");
+            cleanup.add("contextToken",adapter.inspect(screen,world,new JsonObject()).get("contextToken"));
+            JsonObject removed=adapter.perform(screen,world,cleanup);
+            check(removed.get("cleanupComplete").getAsBoolean() && removed.get("deletedCount").getAsInt()==2,
+                "remove the complete temporary recipe by the original group");
+            check(adapter.inspect(screen,world,new JsonObject()).get("total").getAsInt()==0,"no residual bookmarks");
         } finally {codechicken.nei.ItemPanels.bookmarkPanel=previous;}
         AtomicLong clock=new AtomicLong(); java.util.concurrent.atomic.AtomicBoolean valid=new java.util.concurrent.atomic.AtomicBoolean(true);
         NeiModifierHold.fixtureClock(clock::get);

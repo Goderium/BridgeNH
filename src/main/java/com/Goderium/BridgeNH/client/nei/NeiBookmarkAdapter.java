@@ -249,12 +249,36 @@ public final class NeiBookmarkAdapter {
 
     /** Used by existing whole-recipe bookmarking; existing entries are never adopted for cleanup. */
     public JsonObject addRecipe(Object screen, Object world, JsonObject args) {
-        GuiControlAdapter.neutralInput();
-        String task = text(args, "taskId"); String mode = ExpandedGuiApi.option(args, "retention", "temporary", "temporary", "permanent", "future");
-        View before = view(screen, world);
-        JsonObject result = NeiOverlayAdapter.bookmark(screen, JsonData.integer(args, "index", 0, 100000), bool(args, "saveCount", true));
-        tagNew(before, view(screen, world), task, mode, result); call(before.panel, "save"); return result;
+        return addObservedRecipe(screen,world,args,null);
     }
+
+    /** The native goal also records additions when save or a later postcondition fails. */
+    public JsonObject addObservedRecipe(Object screen,Object world,JsonObject args,JsonObject effects) {
+        GuiControlAdapter.neutralInput();
+        String task=text(args,"taskId");
+        String mode=ExpandedGuiApi.option(args,"retention","temporary","temporary","permanent","future");
+        int index=JsonData.integer(args,"index",0,100000);
+        boolean saveCount=bool(args,"saveCount",true);
+        View before=view(screen,world);
+        JsonObject result=null;
+        if (effects!=null) effects.addProperty("bookmarkState","unknown");
+        try {
+            result=NeiOverlayAdapter.bookmark(screen,index,saveCount);
+        } finally {
+            if (result!=null || effects!=null) {
+                JsonObject diff=result==null ? new JsonObject() : result;
+                tagNew(before,view(screen,world),task,mode,diff);
+                if (effects!=null) {
+                    JsonArray added=diff.getAsJsonArray("newEntryIds");
+                    effects.add("newEntryIds",added);
+                    effects.addProperty("bookmarkState",added.size()==0?"unchanged":"added");
+                }
+            }
+        }
+        call(before.panel,"save");
+        return result;
+    }
+
     private void tagNew(View before, View after, String task, String mode, JsonObject result) {
         Set<Object> old = identities(); for (Entry e : before.entries) old.add(e.item);
         JsonArray added = new JsonArray();

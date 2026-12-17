@@ -32,15 +32,17 @@ public final class ReferenceGuard {
     }
 
     public void requireContext(JsonObject ref, String session, long policyRevision) {
-        require(session.equals(JsonData.string(ref, "session")));
-        require(epoch == JsonData.nonnegativeLong(ref, "epoch"));
-        require(policyRevision == JsonData.nonnegativeLong(ref, "policyRev"));
+        if (!session.equals(JsonData.string(ref,"session")) || epoch!=JsonData.nonnegativeLong(ref,"epoch"))
+            throw new BridgeException("stale_reference","Session or world changed. Observe the target again.");
+        if (policyRevision!=JsonData.nonnegativeLong(ref,"policyRev"))
+            throw new BridgeException("stale_reference","Policy revision changed. Read the current policy and renew target or GUI references.");
     }
 
     public static void checkTarget(Minecraft client, JsonObject ref, String screenId) {
         require(client.theWorld != null && client.thePlayer != null
                 && client.thePlayer.dimension == JsonData.integer(ref, "dimension", Integer.MIN_VALUE, Integer.MAX_VALUE));
-        if (ref.has("screenId")) require(screenId.equals(JsonData.string(ref, "screenId")));
+        if (ref.has("screenId") && !screenId.equals(JsonData.string(ref,"screenId")))
+            throw new BridgeException("stale_reference","Screen changed. Read mcb_gui op=window for a fresh windowRef.");
         if (ref.has("block")) {
             JsonObject b = ref.getAsJsonObject("block");
             int x = JsonData.integer(b, "x", -30000000, 30000000), y = JsonData.integer(b, "y", 0, 255);
@@ -61,8 +63,9 @@ public final class ReferenceGuard {
         if (ref.has("windowId")) {
             require(client.currentScreen instanceof GuiContainer);
             container = ((GuiContainer) client.currentScreen).inventorySlots;
-            require(container != null && container == client.thePlayer.openContainer
-                    && container.windowId == JsonData.integer(ref, "windowId", 0, 32767));
+            if (container==null || container!=client.thePlayer.openContainer
+                    || container.windowId!=JsonData.integer(ref,"windowId",0,32767))
+                throw new BridgeException("stale_reference","Window changed. Read mcb_gui op=window and refresh stackRef.");
         }
         if (!ref.has("slot")) return;
         int index = JsonData.integer(ref, "slot", 0, 4095);

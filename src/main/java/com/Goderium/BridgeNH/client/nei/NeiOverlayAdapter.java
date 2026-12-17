@@ -34,6 +34,15 @@ public final class NeiOverlayAdapter {
         if (selected == null) throw new BridgeException("not_found", "No visible native widget matches the current handler and original recipeIndex.");
         return selected;
     }
+    /** Data can precede the matching visible widget by several render ticks. */
+    public static boolean ready(Object screen, Object expectedHandler, int recipe) {
+        if (ExpandedGuiApi.call(screen,"getHandler") != expectedHandler) return false;
+        try { return ((GuiButton)findButton(screen,recipe)).visible; }
+        catch (BridgeException e) {
+            if ("not_found".equals(e.code)) return false;
+            throw e;
+        }
+    }
     static Object findButton(Object screen, int recipe) {
         Object widget = findWidget(screen, recipe), buttons = ExpandedGuiApi.call(widget, "getRecipeButtons"), selected = null;
         if (!(buttons instanceof List<?>) || ((List<?>) buttons).size() > 32) throw new BridgeException("unsupported", "Bounded current native recipe buttons unavailable.");
