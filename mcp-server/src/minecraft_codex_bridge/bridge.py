@@ -31,6 +31,7 @@ MAX_RESPONSE_BYTES = 1_048_576
 MAX_IMAGE_BYTES = 8_388_608
 MAX_SCREENSHOT_RESPONSE_BYTES = 12_000_000
 READ_OPERATIONS = frozenset({
+    "goal.v1.read",
     "bridge.health", "client.snapshot", "client.window", "gui.inspect", "inventory.inspect", "baubles.inspect",
     "quest.progress", "survival.gather_observe", "survival.storage_count", "survival.storage_receipt",
     "server.observe", "structure.goal", "world.inspect", "world.scan", "world.structure", "gui.tooltip", "nei.inspect", "nei.view", "nei.bookmarks", "research.read", "recipes.query", "client.screenshot",
@@ -166,7 +167,7 @@ class Credentials:
 
 
 class Configuration:
-    """Runtime files are reread for every HTTP request, including wait polls.
+    """Runtime identity is checked before every request. Unchanged files reuse parsed credentials.
 
     Supervised MCP requires explicit conversation binding. Standalone adapters
     retain explicit paths and legacy discovery. A restart of the same client
@@ -198,6 +199,7 @@ class Configuration:
         except BackendError as error:
             raise BridgeError(error.code, "Invalid conversation binding; no default client will be selected.") from None
         self._discovered_path: Path | None = None
+        self._runtime_cache = None
 
     def runtime_path(self) -> Path | None:
         if self.conversation_binding is not None:
@@ -253,10 +255,21 @@ class Configuration:
         instance_path = session_id = None
         if runtime_file is not None:
             try:
+                def identity():
+                    stat = runtime_file.stat()
+                    return (runtime_file.resolve(), stat.st_mtime_ns, stat.st_size,
+                            stat.st_ctime_ns, stat.st_dev, stat.st_ino, bool(self.conversation_binding))
+                key = identity()
+                cache = self._runtime_cache
+                if cache and cache[0] == key:
+                    return cache[1]
+                self._runtime_cache = None
                 with runtime_file.open("rb") as stream:
                     raw = stream.read(8_193)
                 if len(raw) > 8_192:
                     raise ValueError("Runtime file too large")
+                if identity() != key:
+                    raise ValueError("Runtime changed during read")
                 config = strict_json(raw)
                 if not isinstance(config, dict) or type(config.get("protocolVersion")) is not int:
                     raise ValueError("Invalid protocolVersion")
@@ -300,7 +313,10 @@ class Configuration:
                 "CONFIGURATION_ERROR",
                 "Use MCB_RUNTIME_FILE or both MCB_URL and MCB_TOKEN. Only an http://127.0.0.1 origin is allowed.",
             ) from None
-        return Credentials(base_url.rstrip("/"), token, instance_path, session_id)
+        verified = Credentials(base_url.rstrip("/"), token, instance_path, session_id)
+        if runtime_file is not None:
+            self._runtime_cache = (key, verified)
+        return verified
 
 
 class BridgeClient:

@@ -66,7 +66,7 @@ class ConversationConnections:
             return self.connection_error("CONVERSATION_MISMATCH")
         if len(self.connection_records) >= 64:
             return self.connection_error("CONNECTION_RECEIPT_CAPACITY")
-        if self.gate.locked():
+        if self.gate.locked() or self.controls:
             return self.connection_error("BACKEND_BUSY_NOT_DISPATCHED")
         try:
             self.gate.acquire_nowait()

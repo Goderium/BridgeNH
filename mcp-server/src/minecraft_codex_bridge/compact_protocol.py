@@ -4,8 +4,9 @@ from mcp import types
 INSTRUCTIONS = (
     "BridgeNH: start with mcb_connection status; no default client. Bind with this chat's CODEX_THREAD_ID, "
     "current expectedBindingGeneration and fresh requestId. Check mcb_state and mcb_policy. "
-    "Use mcb_help() for the quick start, topic for sections, topic=tools for available operations, "
-    "tool for exact arguments. Pass legacy arguments inside args. Prefer native batch goals. "
+    "Use flat goals first. For writes choose a unique requestId; use that ID with task progress after loss. "
+    "Prefer mcb_interact(open), inventory(deliver), nei(recipe), ae(setup/craft). "
+    "Use mcb_help(tool=...,detail=full) for secondary schemas. Pass legacy arguments inside args. "
     "Do not retry uncertain effects. Reconcile existing orders by ID. Respect manual release. "
     "Report required desktop input as a native interface gap."
 )
@@ -45,6 +46,34 @@ REFS = dict.fromkeys(("targetRef", "windowRef", "stackRef"), TEXT)
 MANAGEMENT = {"mcb_clients", "mcb_connection", "mcb_backend"}
 
 
+# Flat fields belong only to the listed goals. Canonical routes keep the args envelope.
+XYZ = dict.fromkeys("xyz", {"type": "integer"})
+ID = {"type": "string", "minLength": 1, "maxLength": 96}
+OBJ = {"type": "object"}
+NUM = {"type": "integer"}
+FLAG = {"type": "boolean"}
+ITEM = {"item": ID, "meta": NUM}
+WRITE = {"requestId": ID, "defer": FLAG}
+GOALS = {
+    "move": (["arrive"], {**dict.fromkeys("xyz", {"type": "number"}), **WRITE},
+             "arrive: x,y,z feet via permitted tp."),
+    "interact": (["open"], {**XYZ, "stand": OBJ, **WRITE},
+                 "open: x,y,z block or targetRef; optional stand={x,y,z} feet. Arrive, use, return synced slots."),
+    "observe": (["at"], XYZ, "at: x,y,z or targetRef for a block."),
+    "gui": (["window", "dismiss", "set"], {"settings": OBJ, "priority": NUM, **WRITE},
+            "window reads slots; dismiss closes. set: ME settings map and/or priority. set/dismiss require windowRef."),
+    "inventory": (["slots", "deliver"], {**ITEM, "sources": {"type": "array"}, "to": OBJ, "take": NUM,
+                  "amount": NUM, **WRITE}, "slots reads player. deliver: sources=[{x,y,z}], to={x,y,z}, item=registry ID, meta=0 or first chest stackRef, take total, amount to deposit. Empty cursor."),
+    "nei": (["recipe", "remove"], {**ITEM, "machine": ID, "bookmark": FLAG, "groupRef": ID, **WRITE},
+            "recipe: item=registry ID, meta, machine=unique handler ID or exact name, bookmark=true for a temporary group. remove: groupRef."),
+    "ae": (["host", "setup", "craft"], {**XYZ, **ITEM, "part": OBJ, "settings": OBJ, "priority": NUM,
+             "amount": NUM, **WRITE}, "host/setup: x,y,z, optional part, priority, settings map. craft: terminal x,y,z, part, item=registry ID, meta, amount."),
+    "task": (["progress", "wait", "insert", "stop", "handoff"],
+             {"taskId": ID, "revision": NUM, "waitMs": NUM, "next": OBJ, "requestId": ID},
+             "progress/wait/stop: taskId. wait: revision, waitMs<=4000. insert: taskId, requestId, next={goal,...flat fields}. handoff releases."),
+}
+
+
 def definitions(client_schema, connection_schema, restart_schema, hook):
     tools = []
 
@@ -68,7 +97,7 @@ def definitions(client_schema, connection_schema, restart_schema, hook):
          "movement": {"enum": ["path", "tp"]}, "readOnly": {"type": "boolean"},
          "terrainChanges": {"type": "boolean"}, "qa": {"enum": ["auto", "off", "observe", "test", "manage"]}})
     add("help", "Quick start, topic index, or one stable section. topic=tools lists policy-visible operations. "
-        "Request tool + op for goal arguments, tool for a canonical schema, or capability for recovery help.",
+        "Request tool + op for goal fields. Use tool + detail=full for exact secondary schemas.",
         {"topic": TEXT, "section": TEXT, "tool": TEXT, "op": TEXT, "capability": TEXT, "query": TEXT, "group": TEXT,
          "offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 25},
          "language": {"enum": ["zh", "en"]}}, True)
@@ -82,7 +111,13 @@ def definitions(client_schema, connection_schema, restart_schema, hook):
             fields.update(REFS)
         if name == "observe":
             fields["tool"] = TEXT
-        add(name, _DESCRIPTIONS[name] + " Put native arguments in args.", fields, name in ("observe", "state"))
+        description = _DESCRIPTIONS[name] + " Put native arguments in args."
+        if name in GOALS:
+            goals, direct, intro = GOALS[name]
+            fields["op"]["enum"] += goals
+            fields.update(direct)
+            description = intro + (" Writes: unique requestId; defer returns taskId." if "defer" in direct else "") + " Other ops use args."
+        add(name, description, fields, name in ("observe", "state"))
     add("dialogue", "Control the dialogue relay. Relay text is attributed player input.",
         {"action": {"enum": ["start", "status", "stop", "reply"]}, "replyChannel": TEXT, "replyTo": TEXT,
          "messageId": TEXT, "channel": TEXT, "text": {"type": "string", "maxLength": 4096}}, required=("action",))

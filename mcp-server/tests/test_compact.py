@@ -369,3 +369,186 @@ async def test_receipt_database_concurrent_first_use(compact_worker):
         identifier = second.save("mcb_window", {}, {"ok": False}, critical=1)
         assert first.read(identifier)["result"]["ok"] is False
     first.close()
+
+
+async def test_goal_rpc_budget_and_templates(compact_worker):
+    worker, call, _, requests, replies = compact_worker
+    h = replies["bridge.health"]
+    h["nativeGoalVersion"] = 1
+    h["operationPolicy"]["effective"] = {"machineRead": True}
+    await call("state")
+    requests.clear()
+    for _ in range(41):
+        help_result = await call("help", tool="mcb_nei_view")
+        assert help_result["ok"] and not help_result["data"]["completeSchemas"]
+        assert size(help_result) < 2048
+    assert not requests
+    template = await call("help", tool="mcb_inventory", op="deliver")
+    assert "amount" in template["data"]["fields"] and not requests
+    assert (await call("help", tool="mcb_nei_view", detail="full"))["data"]["completeSchemas"]
+    requests.clear()
+    target = dict(x=3, y=5, z=8)
+    slot = {"slot": 0, "item": dict(registryName="minecraft:iron_ingot", metadata=0, count=64, hasTag=False)}
+    steps = [
+        ("interact", "open", dict(**target, stand={"x": 3.5, "y": 5, "z": 7.5}),
+         dict(screenId="chest", windowId=9, slots=[slot], serverConfirmed=True)),
+        ("inventory", "deliver", dict(item="minecraft:iron_ingot", take=8, amount=3, sources=[target],
+                                        to=dict(x=5, y=5, z=8)), dict(moved=8, delivered=3, retained=5, serverConfirmed=True)),
+        ("ae", "setup", dict(**target, priority=5, settings={"BLOCK": "YES"}),
+         dict(after={"priority": 5, "settings": {"BLOCK": "YES"}}, serverConfirmed=True)),
+        ("nei", "recipe", dict(item="minecraft:iron_ingot", machine="example", bookmark=True),
+         dict(groupRef="r", recipes=[{"recipeIndex": 0, "gregTech": {"rawEUt": 8, "rawDurationTicks": 10}}])),
+        ("ae", "craft", dict(**target, item="minecraft:planks", amount=2),
+         dict(craftingId="job", amount=2, clientConfirmed=True, serverConfirmed=True)),
+    ]
+    for number, (name, op, arguments, receipt) in enumerate(steps):
+        identifier = f"r{number}"
+        replies["goal.v1.run"] = dict(status="completed", phase="done", taskId=identifier,
+            result=dict(goal=name + "." + op, **receipt), revision=2, replayAllowed=False)
+        answer = await call(name, op=op, requestId=identifier, **arguments)
+        assert answer["ok"] and answer["data"]["status"] == "completed", answer
+        assert size(answer) <= 1024 and answer.get("receiptId")
+        assert answer["data"]["taskId"] == identifier
+        assert len(requests) == number + 1
+        assert requests[-1]["operation"] == "goal.v1.run"
+        assert requests[-1]["referenceGuard"]["epoch"] == 4
+        assert requests[-1]["expectedEmergencyReleaseCount"] == 0
+        assert "expectedWorld" not in requests[-1]["args"]
+        if number == 0:
+            assert answer["data"]["slots"][0]["count"] == 64
+        if number == 3:
+            assert answer["data"]["recipe"]["rawEUt"] == 8 and answer["data"]["groupRef"] == "r"
+    assert (await call("ae", op="craft", item="x", amount=1))["error"]["code"] == "INVALID_ARGUMENTS"
+    assert len(requests) == 5
+    replies["goal.v1.submit"] = {"status": "running", "taskId": "task-1", "revision": 0}
+    submitted = await call("move", op="arrive", requestId="task-1", defer=True, **target)
+    assert submitted["data"]["taskId"] == "task-1"
+    replies["goal.v1.control"] = {"status": "unknown", "taskId": "task-1", "outcomeUnknown": True,
+                                  "code": "sync_timeout", "phase": "deposit"}
+    failed = await call("task", op="progress", taskId="task-1")
+    assert not failed["ok"] and failed["automaticReplayAllowed"] is False
+    assert failed["recovery"]["taskId"] == "task-1" and failed["receiptId"] and size(failed) <= 2048
+    assert requests[-1]["operation"] == "goal.v1.control"
+    assert sum(r["operation"] == "goal.v1.submit" for r in requests) == 1
+
+
+async def test_goal_references_and_session_changes(compact_worker):
+    worker, call, stamp, req, replies = compact_worker
+    replies["bridge.health"]["nativeGoalVersion"] = 1
+    replies["goal.v1.read"] = dict(goal="observe.at", **replies["world.inspect"])
+    answer = await call("observe", op="at", x=1, y=2, z=3)
+    ref = answer["data"]["targetRef"]
+    replies["bridge.health"]["referenceEpoch"] += 1
+    denied = await call("interact", op="open", targetRef=ref, requestId="test")
+    assert denied["error"]["code"] == "stale_reference" and size(denied) <= 2048
+    assert req[-1]["args"]["x"] == 1 and req[-1]["referenceGuard"]["block"]["metadata"] == 2
+    assert worker.compact.refs.current is None
+    await call("help", tool="mcb_nei_view")
+    assert req[-1]["operation"] == "bridge.health"
+
+
+def test_goal_runtime_stat_cache_and_replacement(games):
+    game = games[0]
+    config = Configuration({"MCB_RUNTIME_FILE": str(game.runtime)})
+    original = config.read()
+    assert config.read() is original
+    path = game.runtime.with_suffix(".replacement")
+    contents = json.loads(game.runtime.read_text(encoding="utf8"))
+    contents["sessionId"] = "changed"
+    path.write_text(json.dumps(contents), encoding="utf8")
+    path.replace(game.runtime)
+    assert config.read().session_id == "changed"
+    game.runtime.write_text("{}", encoding="utf8")
+    with pytest.raises(BridgeError):
+        config.read()
+
+
+async def test_real_worker_goal_controls_bypass_busy_lane(conversation, games):
+    import asyncio
+    import threading
+    from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+    game = games[0]
+    running, resume = Event(), Event()
+    ops = []
+
+    class Endpoint(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            operation = body["operation"]
+            data = {**health(), "sessionId": game.session, "instancePath": str(game.path), "nativeGoalVersion": 1}
+            if operation.startswith("goal."):
+                op = body["args"]["goal"]
+                ops.append(op)
+                if op == "move.arrive":
+                    running.set()
+                    assert resume.wait(7)
+                data = {"status": "running", "taskId": "job", "revision": len(ops)}
+            raw = json.dumps({"ok": True, "requestId": body["requestId"], "data": data}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Endpoint) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        runtime = json.loads(game.runtime.read_bytes())
+        runtime["baseUrl"] = "http://127.0.0.1:" + str(server.server_port)
+        game.runtime.write_text(json.dumps(runtime), encoding="utf8")
+        try:
+            async with create_connected_server_and_client_session(make_frontend(conversation, mode="compact"), raise_exceptions=True) as sdk:
+                assert not (await sdk.call_tool("mcb_connection", bind_args(conversation, game))).isError
+                main = asyncio.create_task(sdk.call_tool("mcb_move", dict(op="arrive", x=1, y=2, z=3, requestId="job")))
+                try:
+                    assert await asyncio.to_thread(running.wait, 5)
+                    for op, fields in (("progress", {}), ("wait", {"revision": 0}), ("insert", {"requestId": "next",
+                                       "next": {"goal": "move.arrive", "x": 1, "y": 2, "z": 4}}), ("stop", {}), ("handoff", {})):
+                        args = {} if op == "handoff" else {"taskId": "job"}
+                        reply = await asyncio.wait_for(sdk.call_tool("mcb_task", dict(op=op, **args, **fields)), 2)
+                        assert not reply.isError, reply
+                        assert not main.done()
+                finally:
+                    resume.set()
+                assert not (await main).isError
+                assert ops == ["move.arrive", "task.progress", "task.wait", "task.insert", "task.stop", "task.handoff"]
+        finally:
+            resume.set()
+            server.shutdown()
+
+
+async def test_insert_rejects_ambiguous_or_nested_calls(compact_worker):
+    _, call, _, requests, _ = compact_worker
+    for step in ({"goal": "task.handoff"}, {"goal": "gui.set"}, {"goal": "move.arrive", "owner": "other"},
+                 {"goal": "ae.craft", "requestId": "other"}, {"goal": "ae.host"}, {"goal": []}):
+        reply = await call("task", op="insert", taskId="running", requestId="step", next=step)
+        assert reply["error"]["code"] == "INVALID_ARGUMENTS"
+    assert not requests
+
+
+async def test_open_chest_goal_passes_guarded_stack_to_delivery(compact_worker):
+    worker, call, _, requests, replies = compact_worker
+    replies["bridge.health"]["nativeGoalVersion"] = 1
+    replies["goal.v1.run"] = {"taskId": "open", "status": "completed",
+                             "result": dict(goal="interact.open", **replies["gui.inspect"])}
+    chest = await call("interact", op="open", requestId="open", x=1, y=2, z=3)
+    stack = chest["data"]["slots"][0]["stackRef"]
+    args = dict(op="deliver", stackRef=stack, take=10, amount=7, requestId="deliver",
+                sources=[dict(x=1, y=2, z=3)], to=dict(x=5, y=2, z=3))
+    requests.clear()
+    assert not (await call("inventory", item="minecraft:coal", **args))["ok"]
+    assert not requests
+    replies["goal.v1.run"] = {"taskId": "deliver", "status": "completed",
+                              "result": dict(goal="inventory.deliver", moved=10, delivered=7, retained=3)}
+    assert (await call("inventory", **args))["data"]["delivered"] == 7
+    assert len(requests) == 1
+    sent = requests[0]
+    assert sent["referenceGuard"]["item"]["count"] == 64
+    assert sent["args"]["item"] == "minecraft:iron_ingot" and sent["args"]["meta"] == 0
+    assert sent["args"]["windowId"] == 4 and sent["args"]["slot"] == 0
+    assert sent["referenceGuard"]["screenId"] == "win"
+    worker.interrupted(dict(nativeGoal="inventory.deliver", name="mcb_inventory", arguments=args),
+                       "BACKEND_REQUEST_CANCELLED")
+    assert not worker.failed_actions

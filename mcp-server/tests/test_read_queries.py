@@ -255,7 +255,8 @@ def test_query_metadata_keeps_nonrepeatable_scan_cursors_out_of_wait_for():
     assert TOOL_BY_NAME["mcb_recording"].operation is None
     # The order workflow reads pickup evidence, container counts and existing transfer receipts internally.
     internal_reads = {"player.plan_approach", "client.recording", "survival.gather_observe",
-                      "survival.storage_count", "survival.storage_receipt"}
+                      "survival.storage_count", "survival.storage_receipt", "goal.v1.read"}
+    assert READ_OPERATIONS.isdisjoint({"goal.v1.run", "goal.v1.submit", "goal.v1.control"})
     assert READ_OPERATIONS == (public_reads - {"player.task"}) | internal_reads
     assert not public_reads.intersection(internal_reads)
     assert READ_OPERATIONS.isdisjoint({"survival.storage_open", "survival.storage_move"})

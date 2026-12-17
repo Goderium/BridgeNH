@@ -52,3 +52,16 @@ def decode(raw):
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False,
                                      separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def control_lane(method, params):
+    """Only bounded v1 task controls can bypass ordinary admission."""
+    if method != "call_tool" or params.get("name") != "mcb_task" or "compact" not in params:
+        return None
+    fields = params.get("arguments")
+    if not isinstance(fields, dict) or "args" in fields:
+        return None
+    op = fields.get("op")
+    if op in ("progress", "wait", "insert", "stop", "handoff"):
+        return op
+    return None

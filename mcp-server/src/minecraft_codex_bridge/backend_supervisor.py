@@ -76,6 +76,9 @@ class Child:
         self.ready = None
         self.broken = False
         self.stderr_task = None
+        self.reader = None
+        self.pending = {}
+        self.cancelled = {}
 
     async def start(self):
         code = "import json,runpy,site,sys;deps=json.loads(sys.argv[2]);[site.addsitedir(p) for p in deps];sys.path[:0]=[sys.argv[1]]+deps;runpy.run_module('minecraft_codex_bridge.backend_worker',run_name='__main__')"
@@ -94,7 +97,28 @@ class Child:
                 or Path(self.ready.get("packageRoot", "")).resolve() != self.snapshot.root / "minecraft_codex_bridge"
                 or self.ready.get("contractFingerprint") != fingerprint(self.ready.get("contract"))):
             raise BackendError("BACKEND_HANDSHAKE_INVALID")
+        self.reader = asyncio.create_task(self.receive())
         return self
+
+    async def receive(self):
+        # One reader owns stdout even when the worker completes controls out of order.
+        try:
+            while True:
+                raw = await self.process.stdout.readline()
+                if not raw:
+                    return
+                reply = decode(raw)
+                if not isinstance(reply, dict) or type(reply.get("id")) is not int or type(reply.get("ok")) is not bool:
+                    raise BackendError("BACKEND_REPLY_INVALID")
+                future = self.pending.pop(reply["id"])
+                future.set_result(reply)
+        except Exception:
+            self.broken = True
+        finally:
+            for future in self.pending.values():
+                if not future.done():
+                    future.set_exception(BackendError("BACKEND_REPLY_INVALID", outcome_unknown=True))
+            self.pending.clear()
 
     async def drain_stderr(self):
         while await self.process.stderr.read(4096):
@@ -105,15 +129,14 @@ class Child:
             raise BackendError("BACKEND_UNAVAILABLE")
         self.last_id += 1
         data = encode({"id": self.last_id, "method": method, "params": params or {}})
+        identifier = self.last_id
+        future = self.pending[identifier] = asyncio.get_running_loop().create_future()
         try:
             self.process.stdin.write(data)
             await self.process.stdin.drain()
-            reply = decode(await self.process.stdout.readline())
-            if not isinstance(reply, dict) or reply.get("id") != self.last_id or type(reply.get("ok")) is not bool:
-                raise BackendError("BACKEND_REPLY_INVALID")
+            reply = await asyncio.shield(future)
         except anyio.get_cancelled_exc_class():
-            # Supervisor.call sends a targeted cancel and drains this exact response before admitting another call.
-            self.broken = True
+            self.cancelled[asyncio.current_task()] = (identifier, future)
             raise
         except BaseException:
             self.broken = True
@@ -124,13 +147,14 @@ class Child:
         return reply["result"]
 
     async def cancel_pending(self):
+        cancelled = self.cancelled.pop(asyncio.current_task(), None)
+        if cancelled is None:
+            return
+        identifier, future = cancelled
         try:
-            self.process.stdin.write(encode({"cancel": self.last_id}))
+            self.process.stdin.write(encode({"cancel": identifier}))
             await self.process.stdin.drain()
-            reply = decode(await self.process.stdout.readline())
-            if not isinstance(reply, dict) or reply.get("id") != self.last_id or type(reply.get("ok")) is not bool:
-                raise BackendError("BACKEND_CANCEL_UNCONFIRMED")
-            self.broken = False
+            await asyncio.shield(future)
         except BaseException:
             self.broken = True
             raise
@@ -174,6 +198,8 @@ class Supervisor(ConversationConnections):
         self.state = "starting"
         self.last_error = None
         self.gate = anyio.Lock()
+        self.controls = set()
+        self.executing = False
         self.restart_records = {}
         self.dispatched = False
 
@@ -231,6 +257,17 @@ class Supervisor(ConversationConnections):
             "scope": "this_mcp_connection_worker", "automaticActionRetries": False}
 
     async def call(self, method, params):
+        from .backend_transport import control_lane
+        lane = control_lane(method, params)
+        if lane:
+            if (lane in self.controls or self.state != "running" or self.child is None
+                    or self.gate.locked() and not self.executing):
+                raise BackendError("BACKEND_BUSY_NOT_DISPATCHED")
+            self.controls.add(lane)
+            try:
+                return await self._request(method, params)
+            finally:
+                self.controls.remove(lane)
         if self.gate.locked():
             raise BackendError("BACKEND_BUSY_NOT_DISPATCHED")
         try:
@@ -238,30 +275,35 @@ class Supervisor(ConversationConnections):
         except anyio.WouldBlock:
             raise BackendError("BACKEND_BUSY_NOT_DISPATCHED") from None
         try:
-            if self.state != "running" or self.child is None:
-                raise BackendError("BACKEND_UNAVAILABLE_NOT_DISPATCHED")
-            try:
-                self.dispatched = True
-                with anyio.fail_after(650):
-                    try:
-                        return await self.child.rpc(method, params)
-                    except anyio.get_cancelled_exc_class():
-                        with anyio.CancelScope(shield=True):
-                            try:
-                                with anyio.fail_after(5):
-                                    await self.child.cancel_pending()
-                            except Exception:
-                                self.child.broken = True
-                                self.state, self.last_error = "faulted", "BACKEND_CANCEL_UNCONFIRMED"
-                        raise
-            except Exception as error:
-                if self.child.broken or self.child.process.returncode is not None:
-                    self.state = "faulted"
-                    self.last_error = "BACKEND_CALL_OUTCOME_UNKNOWN"
-                    raise BackendError(self.last_error, outcome_unknown=True) from None
-                raise error
+            self.executing = True
+            return await self._request(method, params)
         finally:
+            self.executing = False
             self.gate.release()
+
+    async def _request(self, method, params):
+        if self.state != "running" or self.child is None:
+            raise BackendError("BACKEND_UNAVAILABLE_NOT_DISPATCHED")
+        try:
+            self.dispatched = True
+            with anyio.fail_after(650):
+                try:
+                    return await self.child.rpc(method, params)
+                except anyio.get_cancelled_exc_class():
+                    with anyio.CancelScope(shield=True):
+                        try:
+                            with anyio.fail_after(5):
+                                await self.child.cancel_pending()
+                        except Exception:
+                            self.child.broken = True
+                            self.state, self.last_error = "faulted", "BACKEND_CANCEL_UNCONFIRMED"
+                    raise
+        except Exception as error:
+            if self.child.broken or self.child.process.returncode is not None:
+                self.state = "faulted"
+                self.last_error = "BACKEND_CALL_OUTCOME_UNKNOWN"
+                raise BackendError(self.last_error, outcome_unknown=True) from None
+            raise error
 
     async def restart(self, args):
         identifier = args["requestId"]
@@ -272,7 +314,7 @@ class Supervisor(ConversationConnections):
             return deepcopy(previous["result"] or {"ok": False, "error": {"code": "BACKEND_RESTART_IN_PROGRESS"}})
         if len(self.restart_records) >= 64:
             return error_result("BACKEND_RESTART_CAPACITY")
-        if self.gate.locked():
+        if self.gate.locked() or self.controls:
             return error_result("BACKEND_BUSY_NOT_DISPATCHED")
         try:
             self.gate.acquire_nowait()

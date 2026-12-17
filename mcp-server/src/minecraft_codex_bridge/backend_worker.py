@@ -87,6 +87,20 @@ class Worker:
         validate_state(state, _validate)
         return {"state": state, "binding": await self.binding(), "stateFingerprint": fingerprint(state)}
 
+    def interrupted(self, params, code):
+        args = params.get("arguments", {})
+        value = {"ok": False, "error": {"code": code, "outcomeUnknown": True}}
+        if "nativeGoal" not in params:
+            self.remember_unknown(params.get("name"), args, value)
+            return
+        # The client owns native deduplication. Never checkpoint flat fields as legacy schemas.
+        value["data"] = {k: args[k] for k in ("taskId", "requestId") if k in args}
+        value["data"]["goal"] = params["nativeGoal"]
+        try:
+            self.compact.audit.save(params["name"], args, value, critical=2)
+        except Exception:
+            self.uncertain = True
+
     def remember_unknown(self, name, arguments, result, *, pending_receipt=False):
         record = {"tool": name, "arguments": deepcopy(arguments), "result": action_result(result)}
         if record in self.failed_actions:
@@ -294,15 +308,15 @@ async def run(source, target, client=None):
     last_id = 0
     current = {}
 
-    async def execute(request):
+    async def execute(request, lane, state):
         identifier = request["id"]
         replied = False
         try:
             with anyio.CancelScope() as scope:
                 if "compact" in request["params"]:
                     request["params"]["resolved"] = False
-                current["scope"] = scope
-                if current.get("cancelled"):
+                state["scope"] = scope
+                if state.get("cancelled"):
                     scope.cancel()
                 try:
                     await anyio.lowlevel.checkpoint()
@@ -316,28 +330,26 @@ async def run(source, target, client=None):
                 except Exception:
                     params = request["params"]
                     spec = TOOL_BY_NAME.get(params.get("name"))
-                    unknown = (params.get("resolved", True) and (spec is None or not spec.read_only)
+                    unknown = (params.get("resolved", True) and not params.get("nativeRead", spec and spec.read_only)
                                and not local_chain_command(params.get("name"), params.get("arguments", {})))
                     if unknown:
                         worker.uncertain = True
                     if unknown and request["method"] == "call_tool":
-                        worker.remember_unknown(request["params"].get("name"), request["params"].get("arguments", {}),
-                            {"ok": False, "error": {"code": "BACKEND_EXECUTION_UNKNOWN", "outcomeUnknown": True}})
+                        worker.interrupted(request["params"], "BACKEND_EXECUTION_UNKNOWN")
                     _emit(target, {"id": identifier, "ok": False, "error": {
                         "code": "BACKEND_EXECUTION_UNKNOWN", "outcomeUnknown": unknown}})
                     replied = True
             if scope.cancel_called and not replied:
                 spec = TOOL_BY_NAME.get(request["params"].get("name")) if request["method"] == "call_tool" else None
                 unknown = (request["method"] == "call_tool" and request["params"].get("resolved", True)
-                           and (spec is None or not spec.read_only)
+                           and not request["params"].get("nativeRead", spec and spec.read_only)
                            and not local_chain_command(request["params"].get("name"), request["params"].get("arguments", {})))
                 if unknown:
-                    worker.remember_unknown(request["params"].get("name"), request["params"].get("arguments", {}),
-                        {"ok": False, "error": {"code": "BACKEND_REQUEST_CANCELLED", "outcomeUnknown": True}})
+                    worker.interrupted(request["params"], "BACKEND_REQUEST_CANCELLED")
                 _emit(target, {"id": identifier, "ok": False, "error": {
                     "code": "BACKEND_REQUEST_CANCELLED", "outcomeUnknown": unknown}})
         finally:
-            current.clear()
+            current.pop(lane, None)
 
     try:
         _emit(target, worker.ready())
@@ -346,26 +358,32 @@ async def run(source, target, client=None):
                 # Keep stdin responsive to cancellation while one original Adapter request executes.
                 raw = await anyio.to_thread.run_sync(lambda: source.readline(MAX_FRAME + 1), abandon_on_cancel=True)
                 if not raw:
-                    if current.get("scope") is not None:
-                        current["scope"].cancel()
+                    for state in list(current.values()):
+                        if state.get("scope") is not None:
+                            state["scope"].cancel()
                     return
                 request = decode(raw)
                 if isinstance(request, dict) and set(request) == {"cancel"} and type(request["cancel"]) is int:
-                    if request["cancel"] == current.get("id"):
-                        current["cancelled"] = True
-                        if current.get("scope") is not None:
-                            current["scope"].cancel()
+                    for state in current.values():
+                        if request["cancel"] == state.get("id"):
+                            state["cancelled"] = True
+                            if state.get("scope") is not None:
+                                state["scope"].cancel()
                     continue
                 if (not isinstance(request, dict) or set(request) != {"id", "method", "params"}
                         or type(request["id"]) is not int or not last_id < request["id"] <= 9223372036854775807
-                        or not isinstance(request["method"], str) or not isinstance(request["params"], dict) or current):
+                        or not isinstance(request["method"], str) or not isinstance(request["params"], dict)):
+                    raise BackendError("BACKEND_INVALID_REQUEST")
+                from .backend_transport import control_lane
+                lane = control_lane(request["method"], request["params"]) or "main"
+                if lane in current or current and request["method"] != "call_tool":
                     raise BackendError("BACKEND_INVALID_REQUEST")
                 last_id = request["id"]
                 if request["method"] == "shutdown":
                     _emit(target, {"id": last_id, "ok": True, "result": {"stopped": True}})
                     return
-                current["id"] = last_id
-                group.start_soon(execute, request)
+                current[lane] = state = {"id": last_id}
+                group.start_soon(execute, request, lane, state)
     finally:
         if worker.compact is not None:
             worker.compact.audit.close()

@@ -19,6 +19,29 @@ def pick(value, fields):
 def project(name, data, refs):
     if not isinstance(data, dict):
         return data
+    if name.startswith("mcb_goal_"):
+        envelope = pick(data, "status taskId revision phase replayAllowed outcomeUnknown completedSteps queued requestId resultExpired")
+        detail = data.get("result", data)
+        if not isinstance(detail, dict):
+            return envelope
+        goal = detail.get("goal", "")
+        if goal in ("interact.open", "gui.window", "inventory.slots", "observe.at"):
+            kind = {"observe.at": "world_inspect", "inventory.slots": "inventory"}.get(goal, "gui")
+            return {**envelope, **project("mcb_" + kind, detail, refs)}
+        if goal == "nei.recipe":
+            card = project("mcb_nei", detail, refs)
+            if isinstance(card.get("handler"), dict):
+                card["handler"] = pick(card["handler"], "id")
+            return {**envelope, **pick(card, "recipe handler recipeCount"),
+                    **pick(detail, "groupRef savedItemCount machine")}
+        if goal in ("ae.setup", "gui.set"):
+            return {**envelope, **pick(detail, "serverConfirmed"), **pick(detail.get("after", {}), "priority settings owner")}
+        if goal == "move.arrive":
+            return {**envelope, **pick(detail, "serverArrivalConfirmed clientSyncObserved"), "after": pick(detail.get("after", {}), "x y z")}
+        return {**envelope, **pick(detail, "goal enabled mouseGrabbed emergencyReleaseCount source moved delivered retained playerBefore playerAfter remaining withdrawals destinationBefore destinationAfter cursorEmpty stockChanges "
+            "serverConfirmed clientConfirmed priority settings before after owner craftingId state delivery "
+            "amount selectedCpuSerial slot groupRef deletedCount cleanupComplete selected afterArrival "
+            "serverArrivalConfirmed clientSyncObserved screenId screenOpen changes")}
     if name == "mcb_health":
         out = pick(data, "sessionId gameVersion modVersion profile clientTicks referenceEpoch")
         out["build"] = (data.get("executingBridge") or {}).get("buildFingerprint")
@@ -36,6 +59,10 @@ def project(name, data, refs):
                 "effective": pick(data.get("effective", {}), "supply direct machineRead canTeleport movement")}
     if name in ("mcb_gui", "mcb_open_inventory", "mcb_inventory"):
         out = pick(data, "screen screenId screenKind screenOpen windowId totalSlots truncated selectedHotbarSlot cursorItem")
+        if "supportedScopes" in data:
+            out["supportedScopes"] = data["supportedScopes"]
+        if "serverConfirmed" in data:
+            out["serverConfirmed"] = data["serverConfirmed"]
         win = pick(data, "windowId screenId") if data.get("screenId") else {}
         if win and (ref := refs.issue("windowRef", win)):
             out["windowRef"] = ref
@@ -91,7 +118,15 @@ def project(name, data, refs):
                 row["summarized"] = True
             out["steps"].append(row)
         return out
-    if size(data) <= 725:
+    if name == "mcb_nei_view" and data.get("section") in ("handlers", "panel"):
+        key = "handlers" if data["section"] == "handlers" else "entries"
+        if isinstance(data.get(key), list):
+            mini = pick(data, "section screenId total nextOffset hasMore status")
+            mini[key] = [pick(v, "handlerIndex handlerId handlerName name neiItemId registryName metadata displayName")
+                         for v in data[key][:3] if isinstance(v, dict)]
+            mini["omitted"] = len(data[key]) - len(mini[key])
+            return mini
+    if size(data) <= 725 and name != "mcb_nei":
         return data
     out = pick(data, "status phase resultCode complete completed submitted confirmed serverConfirmed verified "
                      "source action screenId windowId taskId requestId orderId replayAllowed resumable "
@@ -121,7 +156,7 @@ def project(name, data, refs):
                     out["recipe"]["truncated"] = True
     elif name == "mcb_ae":
         out["entries"] = [pick(e, "resourceId name amount craftable") for e in data.get("entries", [])[:4]]
-        out["state"] = pick(data.get("state", {}), "settings owner")
+        out["state"] = pick(data.get("state", {}), "settings owner priority")
     else:
         for k, v in data.items():
             if k not in out and len(k) < 50 and size(v) < 250 and size(out) + size(v) < 620:
@@ -140,7 +175,7 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
     evidence = recovery(value)
     urgent = bool(value.get("playerHandoff") or event or error.get("code") in
                   ("manual_override", "policy_changed", "stale_reference"))
-    critical = (unknown or evidence.get("outcomeUnknown") or evidence.get("partial")
+    critical = (name.startswith("mcb_goal_") and ("taskId" in evidence or "requestId" in evidence) or unknown or evidence.get("outcomeUnknown") or evidence.get("partial")
                 or name in ("mcb_ae_order", "mcb_survival_order", "mcb_action_chain")
                 or "orderId" in evidence or "craftingId" in evidence)
     if critical:
@@ -192,9 +227,21 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
         if projected:
             output["summarized"] = True
         if size(output) > (1024 if ok else 2048):
-            if "data" in output and not output.get("auditUnavailable"):
+            if name.startswith("mcb_goal_") and ok and not output.get("auditUnavailable"):
+                card = output.get("data", {})
+                if "slots" in card:
+                    while card["slots"] and size(output) > 1024:
+                        card["slots"].pop()
+                        card["slotsOmitted"] = card.get("slotsOmitted", 0) + 1
+                if "recipe" in card and size(output) > 1024:
+                    for side in ("inputs", "outputs"):
+                        for row in card["recipe"].get(side, []):
+                            row.pop("alternativesTotal", None)
+                            if row.get("chance") == 10000:
+                                row.pop("chance")
+            if size(output) > (1024 if ok else 2048) and "data" in output and not output.get("auditUnavailable"):
                 output["data"] = pick(output["data"] if isinstance(output["data"], dict) else {}, "screenId windowId windowRef targetRef status requestId "
-                                                       "taskId phase serverConfirmed complete submitted")
+                                                       "taskId revision phase serverConfirmed complete submitted groupRef craftingId moved delivered outcomeUnknown")
             if not urgent and not critical and "error" in output:
                 output["error"] = pick(output["error"], "code outcomeUnknown outcome_unknown original_action_executed")
     result.structuredContent = output
