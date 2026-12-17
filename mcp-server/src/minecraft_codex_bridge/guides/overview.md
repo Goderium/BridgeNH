@@ -17,6 +17,8 @@ After verifying temporary NEI operations, automatically clean temporary ghosts a
 
 ## Binding, permissions and policy
 
+Use `mcb_help(topic="tools", group="shared_efficient")` to find shared batches and synchronization tools. The other groups are `survival`, `creative`, `debug` and `shared`. Check `mcb_policy` for the active authority.
+
 Inspect `mcb_connection` first. There is no default chat binding. List the user's selected `prismRoot` with `mcb_clients`, then bind that directory and `instanceName` using the actual chat ID, current binding generation and a new request ID. A listed `clientId` is an alternative selector, not an additional one. Resolve ambiguous names; never borrow IDs, use example values, guess another directory or adopt another chat's client. Profiles and installation configuration are inventory only. Compatible worker reload preserves binding; a full frontend reconnect starts unbound.
 
 Read `mcb_health` for instance/session, readiness, execution context and current capabilities. Permission groups and operation policies are independent:

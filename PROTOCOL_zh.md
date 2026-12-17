@@ -52,7 +52,7 @@ Forge 握手通过 `spatialObservationVersion=1` 声明支持 `world.spatial`，
 
 观察、序列、条件等待、接近、建造、配方及 AE 等组合复用既有原语、锁、当前身份和统一期限。详细字段、白名单和具体上限保留在英文协议和当前工具 schema。组合不意味着跨 tick 原子快照，也不意味着后续动作失败时能撤回先前效果。
 
-动作可包含 `after:{id,tool,args?,bind?,condition?,timeout_ms?,interval_ms?,fields?,omitEmptySlots?}`：未指定 condition 时读一次，指定时只重复读取并等待条件成立，自动关联父动作的验收。后续步骤可引用该 id。展开后的步骤统一预校验，并计入 32 步上限；等待期间不重发动作。
+动作可包含 `after:{id,tool,args?,bind?,condition?,timeout_ms?,interval_ms?,fields?,omitEmptySlots?}`：未指定 condition 时读一次，指定时只重复读取并等待条件成立，自动关联父动作的验收。后续步骤可引用该 id。展开后的步骤统一预校验，并计入 32 步上限；等待期间不重发动作。 在支持原生容器同步的开发连接中，`after.tool=mcb_gui` 与 `after.args.waitFor` 组合后只发出一次原生等待。需等待的条件写在 `waitFor.conditions`。外层 `after.condition` 可选，仅对同步结果核验一次。超时、条件不符或回执不完整时停止后续步骤。
 
 未加载世界时使用 `menuScreenId` 代替 `expectedWorld`，仅允许 health、GUI、控件读取和 widget/key 动作及断言。入口在接管前校验屏幕，且必须具备 `contextRpc.unloadedMenuVersion>=1`。`includeContext.menuOnly=true` 在客户端所属线程检查 `worldLoaded=false`、`unloadedMenu=true`，后者要求无玩家、无集成服务器、无待处理生命周期任务且存在界面。每次读取也检查后置上下文。进入世界或上下文失效后停止剩余步骤，已发生的按钮效果不回滚。此模式不能包含世界操作或机器清理；旧客户端在动作前拒绝。
 

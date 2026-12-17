@@ -35,8 +35,8 @@ async def test_default_workflow_merges_first_context_guard_but_still_discovers_e
     for _ in range(2):
         report = await run_workflow(adapter.client, plan(first), anyio.Lock())
         assert report["status"] == "completed"
-    assert operations(state).count("bridge.health") == 4
-    assert operations(state).count("client.snapshot") == 0
+    expected = ["bridge.health", "player.hotbar", "client.snapshot"] if kind == "action" else ["bridge.health", "inventory.inspect"]
+    assert operations(state) == expected * 2
 
 
 @pytest.mark.parametrize("first_kind", ["read", "action"])
@@ -210,7 +210,8 @@ async def test_native_runner_without_construction_preflight_keeps_ordinary_disco
     await task.workflow("first", [action()])
     await task.workflow("second", [action("again")])
     assert task._workflow_discovery is None and task._workflow_background_required is False
-    assert state["actions"] == 2 and operations(state).count("bridge.health") == 4
+    assert state["actions"] == 2
+    assert operations(state) == ["bridge.health", "player.hotbar", "client.snapshot"] * 2
 
 
 async def test_default_native_construction_keeps_formation_and_uses_one_health_discovery(native_construction):

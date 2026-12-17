@@ -56,6 +56,10 @@ Modes define ceilings. **Actual authority, client/server support, individual too
 
 Ordinary operations include supported movement, GUI, inventory and native interaction, not every tool. Choosing creative does not switch game mode; full does not bypass server permission or enable local-only tools remotely. An actually creative player cannot perform protected mutations under a survival policy, preventing free-material behavior from being treated as survival.
 
+Use `mcb_help(topic="tools", group="shared_efficient")` for shared workflows. Sequences, action chains, projected reads, finite inventory transfer and native interaction work in either mode under their individual rules. Container synchronization reads the player's actual open container. It requires an owned local context, or enhanced observation and the remote server's authenticated operator support. Machine and structure observations still use the enhanced-observation ceiling.
+
+Creative supply requires a creative/full policy and the applicable game authority. Portable block copying and owned block replacement also require an actual creative actor. Direct machine mutation, arbitrary commands and QA execution follow their respective policy ceilings. Discover their tools under `creative` or `debug`. The catalog group describes intended use. Check `mcb_policy` for current execution rights.
+
 Server log, runtime-diagnostic and mod-list reads use the enhanced-observation ceiling: `survival_efficient`, `creative` or `full`, plus actual server OP level 2. These read-only operations remain available under `readOnly=true`. See [server observations](../mcp-server/src/minecraft_codex_bridge/guides/operations.md#server-logs-and-runtime-observations) for scope and limits.
 
 Policies live in the **client's** `config/codexbridge/policies.json`, separately scoped by singleplayer save or server endpoint. New scopes use defaults: survival, path, readOnly=false, terrainChanges=false, qa=auto. This file differs from server player permissions.

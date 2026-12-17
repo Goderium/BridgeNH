@@ -8,9 +8,9 @@ from typing import Any
 
 import anyio
 
-from .bridge import BridgeError, request_context, response_context
+from .bridge import BridgeClient, BridgeError, request_context, response_context
 from .recipe_tasks import _RecipeTask
-from .workflows import _guard, _WorkflowDiscovery
+from .workflows import _guard, _require_capability, _WorkflowDiscovery
 from .gui_acceptance import phantom_items_confirmed, wait_failure
 
 
@@ -191,21 +191,19 @@ async def _run_interaction_approach(client, arguments: dict[str, Any], lock, *, 
     calls = 0
     phases = progress["phases"]
     async def snapshot_now():
-        if _discovery is None:
+        if credentials is None:
             return await client.invoke("client.snapshot", {})
-        credentials = client.configuration.read()
-        _discovery.bind(client, credentials, session)
-        # Discovery already proved this read capability. Fetch actual current state
-        # directly, as run_workflow does, without another health before the snapshot.
-        if "client.snapshot" not in _discovery.capabilities:
-            raise BridgeError("UNSUPPORTED_CAPABILITY", "Approach requires current client snapshots.", outcome_unknown=False)
+        # Capability discovery is separate from the fresh pose and world.
+        _require_capability(health, "client.snapshot")
         return await client.call("client.snapshot", {}, expected_credentials=credentials)
+
     async with lock:
         with anyio.fail_after(arguments.get("timeout_ms", 10000) / 1000):
+            credentials = client.configuration.read() if isinstance(client, BridgeClient) or type(_discovery) is _WorkflowDiscovery else None
             if _discovery is None:
                 health = await client.invoke("bridge.health", {})
             elif type(_discovery) is _WorkflowDiscovery:
-                health = _discovery.bind(client, client.configuration.read(), session)
+                health = _discovery.bind(client, credentials, session)
             else:
                 raise BridgeError("SESSION_CHANGED", "Approach discovery must be bound to the current task and client.", outcome_unknown=False)
             if excluded_build_envelope is not None:

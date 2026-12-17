@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 from ..bridge import BridgeClient, BridgeError, request_context, response_context
-from ..workflows import _guard
+from ..workflows import _context_capabilities, _guard
 from ..recipe_tasks import _RecipeTask
 from ..operation_policy import route as operation_route
 
@@ -33,12 +33,18 @@ async def invoke_control(client: BridgeClient, operation: str, arguments: dict[s
     rpc_options = {}
     details = arguments.get("includeDetails", False)
     try:
-        # Takeover has to be established before the original action guard can
-        # require it. Restore the caller's guard for the once-only action.
+        # A protected local compound action already carries the live native
+        # guard. Negotiate takeover separately only when discovery cannot be reused.
+        reusable = isinstance(client, BridgeClient) and operation in {"player.interact", "gui.close"} and in_request_context()
         credentials = (client.configuration.read() if isinstance(client, BridgeClient)
-                       and operation in {"player.navigate", "player.remote_walk"} else None)
-        with request_context(None):
-            health = await client.invoke("bridge.health", {})
+                       and (reusable or operation in {"player.navigate", "player.remote_walk"}) else None)
+        health = client.scoped_health(operation, credentials, protected=True) if reusable else None
+        if (health is not None and operation in _context_capabilities(health)[1]
+                and _full_background(health.get("background"))):
+            rpc_options["expected_credentials"] = credentials
+        else:
+            with request_context(None):
+                health = await client.invoke("bridge.health", {})
         from ..operation_policy import environment
         if operation == "player.navigate" and environment(health) == "remote_server":
             from ..remote_walk import arguments as remote_arguments

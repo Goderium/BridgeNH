@@ -522,20 +522,29 @@ class BridgeClient:
                 trace["outcome_unknown"] = error["outcome_unknown"]
         raise BridgeError(redact(error["code"], credentials.token), redact(error["message"], credentials.token), **details)
 
-    async def invoke(self, operation: str, args: dict[str, Any]) -> dict[str, Any]:
-        credentials = self.configuration.read()
+    def scoped_health(self, operation: str, credentials: Credentials, *, protected: bool = False) -> dict[str, Any] | None:
+        """Reuse discovery only for a guarded operation in this tool's bound local world."""
         from .operation_policy import environment
         scope, context = _CAPABILITY_SCOPE.get(), _REQUEST_CONTEXT.get()
         cached = scope.get("entry") if scope is not None else None
-        reuse = (operation != "bridge.health" and cached is not None and cached[0] is self
-                 and cached[1] == credentials and context is not None
-                 and context.get("expectedSessionId") == cached[2].get("sessionId")
-                 and context.get("expectedProfile") == "developer" and bool(context.get("expectedWorld"))
-                 and environment(cached[2]) == "local_integrated"
-                 and operation in CONTEXT_READS | CONTEXT_ACTIONS)
-        health = cached[2] if reuse else await self.call("bridge.health", {}, expected_credentials=credentials)
-        if scope is not None and not reuse:
-            scope["entry"] = (self, credentials, health)
+        if (operation != "bridge.health" and cached is not None and cached[0] is self
+                and cached[1] == credentials and context is not None
+                and (not protected or context.get("requireBackground") is True and credentials in scope["releaseCounts"])
+                and context.get("expectedSessionId") == cached[2].get("sessionId")
+                and context.get("expectedProfile") == "developer" and bool(context.get("expectedWorld"))
+                and environment(cached[2]) == "local_integrated"
+                and operation in CONTEXT_READS | CONTEXT_ACTIONS):
+            return cached[2]
+        return None
+
+    async def invoke(self, operation: str, args: dict[str, Any]) -> dict[str, Any]:
+        credentials = self.configuration.read()
+        scope = _CAPABILITY_SCOPE.get()
+        health = self.scoped_health(operation, credentials)
+        if health is None:
+            health = await self.call("bridge.health", {}, expected_credentials=credentials)
+            if scope is not None:
+                scope["entry"] = (self, credentials, health)
         if type(health.get("protocolVersion")) is not int or health["protocolVersion"] != 1:
             raise BridgeError("PROTOCOL_VERSION", "The bridge uses an unsupported protocol version.")
         if operation == "bridge.health":

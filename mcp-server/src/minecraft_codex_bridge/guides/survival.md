@@ -2,6 +2,8 @@
 
 Bind the intended client. Read the current session, dimension, player, inventory and `lifecycleTarget.expectedWorld`. Survival actions operate on the player's actual items. General controls also work in creative mode under the current policy. Creative supplies and test-server rules have separate entry points.
 
+Read `mcb_help(topic="tools", group="survival")` for survival workflows and `group="shared_efficient"` for shared batches, synchronization and planning. Use actual stock with AE installation and blueprint construction. An authorized `survival_efficient` scope adds enhanced reads for machines and structures. See [policy limits](../../../../docs/PERMISSIONS.md#operation-policy-modes).
+
 | Goal | Native operation and result |
 | --- | --- |
 | Eat or maintain hunger | See [food](food.md). An ordinary food use consumes a serving. A selected Healing Axe restores hunger through the item's own ticks. Switching to another tool suspends its effect. |

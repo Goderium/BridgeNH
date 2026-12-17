@@ -8,7 +8,7 @@ import httpx
 import pytest
 from jsonschema.exceptions import ValidationError
 
-from minecraft_codex_bridge.bridge import BridgeClient, BridgeError, Configuration, _ContextData
+from minecraft_codex_bridge.bridge import BridgeClient, BridgeError, Configuration, _ContextData, capability_scope, request_context
 from minecraft_codex_bridge.interaction_approach import run_interaction_approach
 from minecraft_codex_bridge.server import invoke_control
 from minecraft_codex_bridge.tools import TOOL_BY_NAME
@@ -459,6 +459,7 @@ async def test_shared_approach_uses_real_transport_and_control_guard(background_
             assert error["receipt"]["movementDispatched"] is (failure != "rejected")
             assert error["replayAllowed"] is False
             assert model.position == baseline and not model.moves
+        assert [body["operation"] for body in requests[:2]] == ["bridge.health", "client.snapshot"]
         assert len([body for body in requests if body["operation"] == "player.navigate"]) == 1
         assert len([body for body in requests if body["operation"] == "player.interact"]) == int(combined and failure is None)
         plans = [body["args"]["currentOnly"] for body in requests if body["operation"] == "player.plan_approach"]
@@ -690,3 +691,53 @@ def test_ae_details_are_opt_in_and_disallowed_in_compact_batches():
     validator = tool_validator("mcb_world_inspect_many")
     validator.validate({"positions": [{"x": 0, "y": 64, "z": 0}], "includeAe": True})
     assert list(validator.iter_errors({"positions": [{"x": 0, "y": 64, "z": 0}], "includeAe": True, "compact": True}))
+
+
+@pytest.mark.parametrize("scenario,health_calls", [("protected", 1), ("unprotected_context", 2),
+    ("old_mod", 2), ("release_during_task", 1)])
+async def test_guarded_local_use_reuses_discovery_without_reacquiring_control(scenario, health_calls):
+    requests = []
+    actions = []
+    released = False
+    async def respond(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        op = body["operation"]
+        response = {"requestId": body["requestId"], "ok": True}
+        if op == "bridge.health":
+            response["data"] = {"protocolVersion": 1, "sessionId": "session", "profile": "developer",
+                "readiness": {"localIntegratedServer": True},
+                "background": {"enabled": True, "helperInstalled": True, "pauseOnLostFocus": False,
+                               "emergencyReleaseCount": 3},
+                "capabilities": ["bridge.health", "client.background", "player.interact"],
+                "interactionBlockTargeting": True, "interactionViewBinding": True,
+                "contextRpc": {"version": 1, "reads": [], "actions": [] if scenario == "old_mod" else ["player.interact"]}}
+        else:
+            assert op == "player.interact"
+            assert body["expectedEmergencyReleaseCount"] == 3
+            if released:
+                response.update(ok=False, error={"code": "background_released", "message": "Input returned to player",
+                                                "outcome_unknown": False})
+            else:
+                actions.append(op)
+                response.update(data={"accepted": True}, context={"version": 1, "operation": op, "phase": "before", "snapshot": {}})
+        return httpx.Response(200, json=response)
+
+    config = Configuration({"MCB_URL": "http://127.0.0.1:25671", "MCB_TOKEN": "perf-test"})
+    client = BridgeClient(config, transport=httpx.MockTransport(respond))
+    try:
+        with capability_scope():
+            await client.invoke("bridge.health", {})
+            released = scenario == "release_during_task"
+            with request_context({"version": 1, "expectedSessionId": "session", "expectedProfile": "developer",
+                                  "expectedWorld": "Debug", "requireBackground": scenario != "unprotected_context"}):
+                call = invoke_control(client, "player.interact", {"action": "use", "x": 1, "y": 64, "z": 0})
+                if released:
+                    with pytest.raises(BridgeError, match="Input returned"):
+                        await call
+                else:
+                    assert (await call)["accepted"] is True
+        assert [body["operation"] for body in requests] == ["bridge.health"] * health_calls + ["player.interact"]
+        assert len(actions) == (0 if released else 1)
+    finally:
+        await client.aclose()

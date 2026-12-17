@@ -100,11 +100,18 @@ async def test_confirmed_noop_does_not_block_the_next_action(bridge):
 
 
 @pytest.fixture
-async def menu_bridge():
-    state = {"calls": [], "screen": "menu", "safe": True, "version": 1, "actions": 0, "drift": False}
+async def guarded_gui_bridge():
+    state = {"calls": [], "screen": "menu", "safe": True, "version": 1, "actions": 0, "drift": False, "loaded": False, "gui_wait_version": 1, "container": None, "remote": False}
     def snapshot():
-        return {"sessionId": "s", "profile": "player", "worldLoaded": False, "unloadedMenu": state["safe"],
+        data = {"sessionId": "s", "profile": "developer" if state["loaded"] else "player",
+                "worldLoaded": state["loaded"], "unloadedMenu": not state["loaded"] and state["safe"],
                 "screenId": state["screen"], "background": PROTECTED}
+        if state["loaded"]:
+            data["world"] = {"worldName": "test-world"}
+        if state["remote"]:
+            data["serverBridge"] = {"ready": True, "connectionId": "bound",
+                                    "server": {"operatorReads": True, "guiNativeWaitVersion": 1}}
+        return data
     reads, actions = ["bridge.health", "gui.inspect", "gui.widgets"], ["gui.widget_action", "gui.key"]
     async def respond(request):
         body = json.loads(request.content)
@@ -112,13 +119,16 @@ async def menu_bridge():
         op = body["operation"]
         before = snapshot()
         if op == "bridge.health":
-            data = {"protocolVersion": 1, "sessionId": "s", "profile": "player", "background": PROTECTED,
+            data = {"protocolVersion": 1, "sessionId": "s", "profile": before["profile"], "background": PROTECTED,
+                    "readiness": {"localIntegratedServer": state["loaded"] and not state["remote"],
+                                  "remoteServerReady": state["remote"]}, "guiNativeWaitVersion": state["gui_wait_version"],
+                    "serverBridge": before.get("serverBridge"),
                     "capabilities": reads + actions + ["client.snapshot", "client.background"],
                     "contextRpc": {"version": 1, "unloadedMenuVersion": state["version"], "reads": reads, "actions": actions}}
         elif op == "client.snapshot":
             data = snapshot()
         elif op in actions:
-            assert body["includeContext"]["menuOnly"] is True
+            assert body["includeContext"].get("menuOnly", False) is (not state["loaded"])
             if not state["safe"]:
                 return httpx.Response(200, json={"requestId": body["requestId"], "ok": False,
                     "error": {"code": "MENU_CONTEXT_CHANGED", "message": "Menu left", "outcome_unknown": False}})
@@ -127,6 +137,9 @@ async def menu_bridge():
             if state["drift"]:
                 state["safe"] = False
             data = {"submitted": True, "after": {"text": "observed"}}
+        elif op == "gui.inspect" and "waitFor" in body["args"]:
+            assert body["includeContext"]["expectedWorld"] == "test-world"
+            data = state["container"]
         else:
             data = {"screenId": state["screen"], "widgets": [{"widgetId": "next-widget", "text": "Continue"}]}
         result = {"requestId": body["requestId"], "ok": True, "data": data}
@@ -148,36 +161,98 @@ def menu_plan():
         action("second", "mcb_gui_key", {"keyCode": 1}, bind={"screenId": {"step": "next", "path": "screenId"}})]}
 
 
-async def test_unloaded_menu_navigation_with_after_read_uses_guarded_native_actions(menu_bridge):
-    adapter, state = menu_bridge
+async def test_unloaded_menu_navigation_with_after_read_uses_guarded_native_actions(guarded_gui_bridge):
+    adapter, state = guarded_gui_bridge
     result = await adapter.call_tool("mcb_sequence", menu_plan())
     assert not result.isError and state["actions"] == 2
     assert result.structuredContent["data"]["scope"] == "unloaded_menu"
     assert result.structuredContent["data"]["steps"][0]["observation"]["values"]["after"] == {"text": "observed"}
+    assert operations(state) == ["bridge.health", "client.snapshot", "gui.widget_action",
+                                 "gui.inspect", "gui.key", "client.snapshot"]
     assert [c["args"]["screenId"] for c in state["calls"] if c["operation"] in {"gui.key", "gui.widget_action"}] == ["menu", "next-menu"]
+
+
+async def test_menu_sequence_reuses_terminal_native_after_guard(guarded_gui_bridge):
+    adapter, state = guarded_gui_bridge
+    request = menu_plan()
+    request["steps"].pop()
+    result = await adapter.call_tool("mcb_sequence", request)
+    assert not result.isError and state["actions"] == 1
+    assert operations(state) == ["bridge.health", "client.snapshot", "gui.widget_action", "gui.inspect"]
+
+
+async def test_terminal_menu_action_still_requires_fresh_after_context(guarded_gui_bridge):
+    adapter, state = guarded_gui_bridge
+    state["drift"] = True
+    request = menu_plan()
+    request["steps"] = [request["steps"][0]]
+    request["steps"][0].pop("after")
+    result = await adapter.call_tool("mcb_sequence", request)
+    assert result.isError and state["actions"] == 1
+    assert result.structuredContent["data"]["error"]["code"] == "MENU_CONTEXT_CHANGED"
+    assert operations(state) == ["bridge.health", "client.snapshot", "gui.widget_action", "client.snapshot"]
 
 
 @pytest.mark.parametrize("change,expected", [({"screen": "other"}, "stale_screen"), ({"safe": False}, "MENU_CONTEXT_CHANGED"),
     ({"version": 0}, "UNSUPPORTED_CAPABILITY"), ({"version": True}, "UNSUPPORTED_CAPABILITY")])
-async def test_menu_entry_failure_dispatches_no_action(menu_bridge, change, expected):
-    adapter, state = menu_bridge
+async def test_menu_entry_failure_dispatches_no_action(guarded_gui_bridge, change, expected):
+    adapter, state = guarded_gui_bridge
     state.update(change)
     result = await adapter.call_tool("mcb_sequence", menu_plan())
     assert result.isError and result.structuredContent["data"]["error"]["code"] == expected
     assert state["actions"] == 0
 
 
-async def test_menu_change_after_first_action_blocks_remaining_steps(menu_bridge):
-    adapter, state = menu_bridge
+async def test_menu_change_after_first_action_blocks_remaining_steps(guarded_gui_bridge):
+    adapter, state = guarded_gui_bridge
     state["drift"] = True
     result = await adapter.call_tool("mcb_sequence", menu_plan())
     assert result.isError and state["actions"] == 1
     assert result.structuredContent["data"]["error"]["code"] == "MENU_CONTEXT_CHANGED"
 
 
-async def test_menu_mode_cannot_dispatch_world_or_inventory_actions(menu_bridge):
-    adapter, state = menu_bridge
+async def test_menu_mode_cannot_dispatch_world_or_inventory_actions(guarded_gui_bridge):
+    adapter, state = guarded_gui_bridge
     request = menu_plan()
     request["steps"][0] = action("inventory", "mcb_slot_click", {"windowId": 0, "slot": 1})
     result = await adapter.call_tool("mcb_sequence", request)
     assert result.isError and state["calls"] == []
+
+
+@pytest.mark.parametrize("scenario,code", [
+    ("success", None), ("timeout", "GUI_WAIT_TIMEOUT"), ("unsupported", "GUI_WAIT_UNAVAILABLE"),
+    ("incomplete", "MALFORMED_RESPONSE"), ("condition", "WAIT_CONDITION_UNCONFIRMED"),
+    ("remote", None), ("remote_drift", "GUI_CONTEXT_CHANGED"),
+])
+async def test_sequence_post_action_container_acceptance_runs_once(guarded_gui_bridge, scenario, code):
+    adapter, state = guarded_gui_bridge
+    matched = scenario != "timeout"
+    state.update(loaded=True, gui_wait_version=0 if scenario == "unsupported" else 1,
+        container={"screenId": "fresh-container", "guiWait": {"version": 1, "matched": matched,
+                   "timedOut": not matched, "source": "normal_client_end_ticks"},
+                   "containerSynchronization": {"fullNativeSlotsEqual": scenario != "incomplete",
+                   "fullPhantomSlotsEqual": True, "fullPhantomFluidSlotsEqual": True,
+                   "phantomRegistryComplete": True, "fullNbtCompared": True}})
+    if scenario.startswith("remote"):
+        state["remote"] = True
+        state["container"]["containerSynchronization"].update(source="client_and_remote_server_owner_threads",
+            connectionId="different" if scenario == "remote_drift" else "bound")
+    after = {"id": "open", "tool": "mcb_gui", "args": {"waitFor": {"timeoutMillis": 900}},
+             "fields": ["screenId", "guiWait"]}
+    if scenario == "condition":
+        after["condition"] = {"path": "screenId", "operator": "equals", "value": "another-container"}
+    result = await adapter.call_tool("mcb_sequence", plan(
+        action("open_once", "mcb_gui_key", {"screenId": "menu", "keyCode": 28}, after=after),
+        action("next", "mcb_gui_key", {"keyCode": 1}, bind={"screenId": {"step": "open", "path": "screenId"}}),
+        expectedSessionId="s"))
+    data = result.structuredContent["data"]
+    if code is None:
+        assert not result.isError and data["steps"][1]["matched"] is True
+        assert data["steps"][1]["attempts"] == 1
+        assert operations(state) == ["bridge.health", "gui.key", "gui.inspect", "gui.key", "client.snapshot"]
+        assert state["calls"][3]["args"]["screenId"] == "fresh-container"
+    else:
+        assert result.isError and data["error"]["code"] == code
+        assert data["steps"][-1]["status"] == "not_executed"
+        assert operations(state) == (["bridge.health"] if scenario == "unsupported" else
+                                     ["bridge.health", "gui.key", "gui.inspect"])

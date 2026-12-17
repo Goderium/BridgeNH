@@ -8,6 +8,7 @@ import json
 
 from .backend_transport import fingerprint
 from .bridge import BridgeError
+from .catalog.usage import usage_group
 
 MAX_CATALOG_REPLY = 262144
 DENIED_TARGETS = {"mcb_sequence"}  # No recursive envelopes or workflow nesting.
@@ -15,7 +16,8 @@ DENIED_TARGETS = {"mcb_sequence"}  # No recursive envelopes or workflow nesting.
 
 def current_catalog():
     from .application.descriptions import tool_descriptions
-    rows = [tool.model_dump(mode="json", by_alias=True, exclude_none=True) for tool in tool_descriptions()]
+    rows = [{**tool.model_dump(mode="json", by_alias=True, exclude_none=True), "usageGroup": usage_group(tool.name)}
+            for tool in tool_descriptions()]
     return rows, fingerprint(rows)
 
 
@@ -54,9 +56,10 @@ def describe_catalog(configuration, arguments):
         total, offset, more, full = 1, 0, False, True
     else:
         query = arguments.get("query", "").casefold()
-        filtered = [row for row in rows if query in row["name"].casefold()]
+        group = arguments.get("group")
+        filtered = [row for row in rows if query in row["name"].casefold() and (group is None or row["usageGroup"] == group)]
         offset, limit, total = arguments.get("offset", 0), arguments.get("limit", 20), len(filtered)
-        entries = [{"name": row["name"], "description": row["description"][:320],
+        entries = [{"name": row["name"], "usageGroup": row["usageGroup"], "description": row["description"][:320],
                     "descriptionTruncated": len(row["description"]) > 320,
                     "annotations": deepcopy(row["annotations"]),
                     "compatibilityCallable": row["name"] not in DENIED_TARGETS}
@@ -65,7 +68,8 @@ def describe_catalog(configuration, arguments):
     result = {"topic": "tools", "source": "current_loaded_worker_catalog", "catalogFingerprint": revision,
               "entries": entries, "total": total, "offset": offset,
               "nextOffset": offset + len(entries) if more else None, "hasMore": more,
-              "completeSchemas": full, "gameCalls": 0, "invocation": catalog_hint(configuration)}
+              "completeSchemas": full, "gameCalls": 0, "invocation": catalog_hint(configuration),
+              "usageGroupScope": "Tool discovery by intended use. Current policy, actor and tool arguments decide execution."}
     if len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > MAX_CATALOG_REPLY:
         raise BridgeError("TOOL_CATALOG_RESPONSE_TOO_LARGE", "The complete tool schema exceeds the bounded reply budget; it was not truncated.", outcome_unknown=False)
     return result

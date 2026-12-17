@@ -2,6 +2,8 @@
 
 绑定目标客户端，读取当前会话、维度、角色、背包和 `lifecycleTarget.expectedWorld`。生存操作使用角色实际持有的物品。通用控件按当前权限供两种游戏模式调用。创造供给和测试服务器规则各有独立入口。
 
+用 `mcb_help(topic="tools", group="survival")` 查生存工作流，用 `group="shared_efficient"` 查共享批量、同步和规划工具。AE 安装和蓝图施工使用真实库存。具备权限的 `survival_efficient` 作用域可增强读取机器和结构。见[操作策略组](../../../../docs/PERMISSIONS_zh.md#操作策略组)。
+
 | 目标 | 原生操作与验收 |
 | --- | --- |
 | 进食与持续补饱 | 见[食物](food_zh.md)。普通食物按份消耗；治愈之斧被选为主手时按物品自身周期回复，切换到其他工具后效果暂停。 |

@@ -182,3 +182,24 @@ async def test_single_call_cannot_run_without_supervised_binding(tmp_path):
             resolve_call(worker.client.configuration, args)
     finally:
         await worker.client.aclose()
+
+
+@pytest.mark.parametrize("group,required,excluded", [
+    ("survival", "mcb_survival_order", "mcb_supply_items"),
+    ("shared_efficient", "mcb_transfer_whole_stack", "mcb_machine_work"),
+    ("creative", "mcb_copy_block", "mcb_survival_build"),
+    ("debug", "mcb_qa_run", "mcb_chest_transfer"),
+    ("shared", "mcb_gui", "mcb_qa_run"),
+])
+def test_tool_catalog_groups_discover_offline_without_granting_permission(group, required, excluded):
+    configuration = object()
+    args = {"topic": "tools", "group": group, "query": required}
+    validate_tool_arguments("mcb_help", args)
+    result = describe_catalog(configuration, args)
+    assert result["gameCalls"] == 0
+    assert required in {entry["name"] for entry in result["entries"]}
+    assert all(entry["usageGroup"] == group for entry in result["entries"])
+    assert describe_catalog(configuration, {**args, "query": excluded})["total"] == 0
+    detail = describe_catalog(configuration, {"topic": "tools", "tool": required})
+    assert detail["entries"][0]["usageGroup"] == group
+    assert detail["catalogFingerprint"] == result["catalogFingerprint"]

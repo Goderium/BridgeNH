@@ -31,6 +31,25 @@ public final class OperationPolicySelfTest {
             p.update(json("{readOnly:true}"));
             denied(() -> OperationPolicyRules.check("survival.food", new JsonObject(), p, false, false, false), "policy_denied");
             p.update(json("{readOnly:false}"));
+            for (String mode : new String[]{"survival", "survival_efficient"}) {
+                p.update(json("{mode:'" + mode + "',movement:'path'}"));
+                for (String operation : new String[]{"player.interact", "gui.transfer_whole_stack", "player.place_block", "ae.action"}) {
+                    OperationPolicyRules.check(operation, new JsonObject(), p, true, false, false); checks++;
+                }
+                OperationPolicyRules.check("gui.inspect", json("{waitFor:{}}"), p, true, false, false); checks++;
+                denied(() -> OperationPolicyRules.check("gui.inspect", json("{waitFor:{}}"), p, false, false, false), "policy_denied");
+                denied(() -> OperationPolicyRules.check("inventory.copy_block", new JsonObject(), p, true, true, true), "policy_denied");
+                denied(() -> OperationPolicyRules.check("player.replace_owned_block", new JsonObject(), p, true, true, true), "policy_denied");
+                denied(() -> OperationPolicyRules.check("machine.set_working", new JsonObject(), p, true, false, true), "policy_denied");
+            }
+            p.update(json("{mode:'creative',readOnly:false}"));
+            denied(() -> OperationPolicyRules.check("player.replace_owned_block", new JsonObject(), p, true, false, true), "policy_denied");
+            denied(() -> OperationPolicyRules.check("inventory.copy_block", new JsonObject(), p, true, false, true), "policy_denied");
+            OperationPolicyRules.check("player.replace_owned_block", new JsonObject(), p, true, true, false); checks++;
+            p.update(json("{readOnly:true}"));
+            OperationPolicyRules.check("gui.inspect", json("{waitFor:{}}"), p, true, false, false); checks++;
+            denied(() -> OperationPolicyRules.check("player.replace_owned_block", new JsonObject(), p, true, true, false), "policy_denied");
+            p.update(json("{readOnly:false}"));
             p.update(json("{mode:'survival_efficient',movement:'path'}"));
             OperationPolicyRules.check("machine.inspect", new JsonObject(), p, true, false, false); checks++;
             denied(() -> OperationPolicyRules.check("machine.inspect", new JsonObject(), p, false, false, false), "policy_denied");

@@ -314,6 +314,10 @@ def validate_plan(arguments: dict[str, Any], observe: bool) -> list[dict[str, An
             if observe or step["kind"] != "action":
                 raise BridgeError("INVALID_ARGUMENTS", "Only actions can declare an after observation.")
             after = dict(step["after"])
+            native_gui = after["tool"] == "mcb_gui" and "waitFor" in after.get("args", {})
+            if native_gui:
+                after["nativeGuiAcceptance"] = True
+                after.setdefault("condition", {"path": "guiWait.matched", "operator": "equals", "value": True})
             after["kind"] = "wait" if "condition" in after else "read"
             if after["kind"] == "wait":
                 after["accepts"] = [step["id"]]
@@ -963,6 +967,8 @@ async def run_workflow(client: BridgeClient, arguments: dict[str, Any], lock: an
     context_reads: set[str] = set()
     context_actions: set[str] = set()
     fresh_after_guard = False
+    last_native_context = False
+    gui_wait_connection = None
 
     def guard_snapshot(snapshot: dict[str, Any], required: bool = protection) -> None:
         _guard(snapshot, session, profile, arguments.get("expectedWorld"), required)
@@ -977,11 +983,12 @@ async def run_workflow(client: BridgeClient, arguments: dict[str, Any], lock: an
                     raise BridgeError("ASSERTION_FAILED", "The fresh step guard did not retain the required flight and complete pose.")
 
     async def call(operation: str, args: dict[str, Any], *, action: bool = False) -> dict[str, Any]:
-        nonlocal trace, fresh_after_guard
+        nonlocal trace, fresh_after_guard, last_native_context
         trace = {}
         # Only the last actual RPC can prove this segment's completion. A later
         # action or unguarded read invalidates the marker before dispatch.
         fresh_after_guard = False
+        last_native_context = False
         guarded = operation in (context_actions if action else context_reads) and profile in ("player", "developer")
         context = {"version": 1, "expectedSessionId": session, "expectedProfile": profile, "requireBackground": protection} if guarded else None
         if context is not None and arguments.get("expectedWorld") is not None:
@@ -1046,6 +1053,7 @@ async def run_workflow(client: BridgeClient, arguments: dict[str, Any], lock: an
                 raise BridgeError("INVENTORY_SYNC_PENDING_ZERO", "A fully bound nonnull client stack still has exact count zero.", outcome_unknown=False)
         if "sessionId" in value and value["sessionId"] != session:
             raise BridgeError("SESSION_CHANGED", "An observation came from a different client session.")
+        last_native_context = guarded
         fresh_after_guard = guarded and not action
         return value
 
@@ -1100,6 +1108,25 @@ async def run_workflow(client: BridgeClient, arguments: dict[str, Any], lock: an
                 for step in steps:
                     if step["kind"] != "assert":
                         _require_capability(health, TOOL_BY_NAME[step["tool"]].operation)
+                        if step.get("nativeGuiAcceptance"):
+                            from .operation_policy import environment
+                            runtime = environment(health)
+                            bridge = health.get("serverBridge")
+                            bridge = bridge if isinstance(bridge, dict) else {}
+                            server = bridge.get("server")
+                            server = server if isinstance(server, dict) else {}
+                            connection = bridge.get("connectionId")
+                            remote_version = server.get("guiNativeWaitVersion")
+                            remote = (runtime == "remote_server" and bridge.get("ready") is True
+                                      and isinstance(connection, str) and bool(connection) and server.get("operatorReads") is True
+                                      and type(remote_version) is int and remote_version == 1)
+                            gui_wait_connection = connection if remote else None
+                            version = health.get("guiNativeWaitVersion")
+                            if (menu or profile != "developer" or not protection or not arguments.get("expectedWorld")
+                                    or "gui.inspect" not in context_reads or type(version) is not int or version != 1
+                                    or not (runtime == "local_integrated" or remote)):
+                                raise BridgeError("GUI_WAIT_UNAVAILABLE",
+                                                  "Container acceptance requires native synchronization in the bound developer world.")
                         if step["tool"] == "mcb_ae_material_source" and ("ae.material_source" not in context_reads
                                 or profile != "developer" or not arguments.get("expectedWorld")):
                             raise BridgeError("UNSUPPORTED_CAPABILITY", "AE material-source reads require the advertised developer AFTER context and explicit workflow world before dispatch.")
@@ -1166,7 +1193,27 @@ async def run_workflow(client: BridgeClient, arguments: dict[str, Any], lock: an
                                 phase = "guard"
                                 snapshot = await call("client.snapshot", {})
                                 guard_snapshot(snapshot, protection)
-                        if step["kind"] == "wait":
+                        if step.get("nativeGuiAcceptance"):
+                            from .gui_acceptance import require_wait_match
+                            phase = "wait"
+                            with anyio.move_on_after(step.get("timeout_ms", int(timeout * 1000)) / 1000) as wait_deadline:
+                                value = await call(operation, args)
+                            if wait_deadline.cancelled_caught:
+                                raise BridgeError("WAIT_TIMEOUT", "Native container acceptance exceeded the step deadline.", attempts=1)
+                            await check_observation(value, operation)
+                            active.update(attempts=1, matched=False, observation=project(value, step))
+                            require_wait_match(value)
+                            if gui_wait_connection is not None:
+                                sync = value["containerSynchronization"]
+                                current = response_context(value)["snapshot"].get("serverBridge") or {}
+                                if (current.get("ready") is not True or current.get("connectionId") != gui_wait_connection
+                                        or sync.get("connectionId") != gui_wait_connection
+                                        or sync.get("source") != "client_and_remote_server_owner_threads"):
+                                    raise BridgeError("GUI_CONTEXT_CHANGED", "Container acceptance belongs to a different server connection.")
+                            if not condition_matches(value, resolved_condition(step, raw)):
+                                raise BridgeError("WAIT_CONDITION_UNCONFIRMED", "The synchronized GUI did not match the additional sequence condition.", attempts=1)
+                            active["matched"] = True
+                        elif step["kind"] == "wait":
                             phase = "wait"
                             condition = resolved_condition(step, raw)
                             attempts = 0
@@ -1246,15 +1293,19 @@ async def run_workflow(client: BridgeClient, arguments: dict[str, Any], lock: an
                     report["completedSteps"] += 1
                 phase = "finish"
                 # Credentials and session are rechecked at the boundary without returning another full DTO.
-                if _discovery is not None:
-                    _discovery.bind(client, credentials, session)
-                    # A validated native AFTER read or the standalone snapshot
-                    # following an observation already guards every prior write.
-                    # A final BEFORE action still needs its own after-snapshot.
+                if _discovery is not None or last_native_context:
+                    # The last guarded read already carries an owning-thread
+                    # AFTER observation. A terminal action only carries BEFORE.
                     if not fresh_after_guard:
                         end = await call("client.snapshot", {})
-                        _guard(end, session, profile, arguments.get("expectedWorld"), protection)
-                    _discovery.bind(client, credentials, session)
+                        if _discovery is not None:
+                            _guard(end, session, profile, arguments.get("expectedWorld"), protection)
+                        else:
+                            guard_snapshot(end)
+                    if _discovery is not None:
+                        _discovery.bind(client, client.configuration.read(), session)
+                    elif client.configuration.read() != credentials:
+                        raise BridgeError("SESSION_CHANGED", "Runtime connection changed before workflow completion.")
                 else:
                     end = await call("bridge.health", {})
                     if end.get("profile") != profile:

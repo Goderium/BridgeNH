@@ -198,7 +198,8 @@ async def test_optional_rpc_reduces_roundtrips_without_changing_receipts_or_acce
     assert state["actions"] == 1 and state["reads"] == 2
     assert [call["operation"] for call in state["calls"]].count("client.snapshot") == 0
     wrapped = [call for call in state["calls"] if "includeContext" in call]
-    assert [call["operation"] for call in wrapped] == ["inventory.inspect", "player.hotbar", "inventory.inspect", "bridge.health"]
+    assert [call["operation"] for call in wrapped] == ["inventory.inspect", "player.hotbar", "inventory.inspect"]
+    assert len(state["calls"]) == 4
     assert all(call["includeContext"] == directive() for call in wrapped)
     assert data["steps"][1]["completion"].startswith("acknowledged;")
     assert data["steps"][1]["observation"]["values"]["serverConfirmed"] is False

@@ -25,6 +25,8 @@ NEI 临时工作验收后自动清理临时假物品和仅供本次使用的收�
 
 ## 对话绑定、玩家组与操作策略
 
+工具目录可用 `mcb_help(topic="tools", group="shared_efficient")` 查询共享批量和同步工具。其他分组为 `survival`、`creative`、`debug` 与 `shared`。当前执行权限查 `mcb_policy`。
+
 每个对话先查询绑定状态，再分别指定 `prismRoot` 和 `instanceName`，用实际对话 ID、当前绑定代数和新请求 ID 明确绑定。配置 profile 只是清单，不是默认绑定；不借用其他对话身份、不猜测客户端。兼容 worker 重载保留绑定，完整前端重连后重新绑定。
 
 玩家组与操作策略是两套独立设置。`guest` 只看身份/帮助；`user` 可发消息和查自己的收件箱；`admin` 增加调试及分组管理；`agent` 仅在已登记并建立有效对话租约后获得相应能力，未绑定按访客处理。权限以服务器 `config/codexbridge/permissions.json` 为准，OP 不自动继承任何玩家组。
