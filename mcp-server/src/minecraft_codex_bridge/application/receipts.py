@@ -49,6 +49,19 @@ def goal_window(detail, refs):
 def partial_card(value):
     card = pick(value, "readback screenId screenOpen screen windowId cursorEmpty sourceIndex confirmedTaken "
                        "clickCount serverCounts clientCounts guiOpened bookmarkState groupRef recipeIndex")
+    if any(k in value for k in ("serverCounts", "clientCounts", "observedWindow", "sourceIndex")):
+        # Older bridges reported the local cursor alone, even after a server-side pickup.
+        for side in ("client", "server"):
+            counts = value.get(side + "Counts")
+            amount = counts.get("cursor") if isinstance(counts, dict) else value.get(side + "Cursor")
+            if type(amount) is int:
+                card[side + "Cursor"] = amount
+        client, server = card.get("clientCursor"), card.get("serverCursor")
+        agreed = client is not None and client >= 0 and client == server
+        card["cursorSynchronized"] = agreed and value.get("cursorSynchronized", True) is True
+        card["inventorySynchronized"] = card["cursorSynchronized"] and value.get("inventorySynchronized") is True
+        card["cursorEmpty"] = (card["inventorySynchronized"] and client == 0
+                               and value.get("cursorEmpty", True) is True)
     if "lastClick" in value:
         card["lastClick"] = pick(value["lastClick"], "number windowId slot method expected predicted")
     if "parts" in value:
@@ -89,7 +102,7 @@ def project(name, data, refs):
             envelope.update(goal_window(detail, refs))
         if goal == "move.arrive":
             return {**envelope, **pick(detail, "serverArrivalConfirmed clientSyncObserved"), "after": pick(detail.get("after", {}), "x y z")}
-        return {**envelope, **pick(detail, "goal part enabled mouseGrabbed emergencyReleaseCount source moved delivered retained playerBefore playerAfter remaining withdrawals destinationBefore destinationAfter cursorEmpty stockChanges "
+        return {**envelope, **pick(detail, "goal part enabled mouseGrabbed emergencyReleaseCount source moved delivered retained playerBefore playerAfter remaining withdrawals destinationBefore destinationAfter cursorEmpty clientCursor serverCursor cursorSynchronized inventorySynchronized stockChanges "
             "serverConfirmed clientConfirmed priority settings before after owner craftingId state delivery "
             "amount selectedCpuSerial slot groupRef deletedCount cleanupComplete selected afterArrival "
             "serverArrivalConfirmed clientSyncObserved screenId screenOpen changes")}
@@ -355,7 +368,7 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
                                 recipe["truncated"] = True
             if size(output) > (1024 if ok else 2048) and "data" in output and not output.get("auditUnavailable"):
                 output["data"] = pick(output["data"] if isinstance(output["data"], dict) else {}, "screenOpen screenKind screenId windowId windowRef targetRef status requestId "
-                                                       "taskId revision phase serverConfirmed clientConfirmed complete submitted groupRef craftingId amount slot moved delivered outcomeUnknown")
+                                                       "taskId revision phase serverConfirmed clientConfirmed complete submitted groupRef craftingId amount slot moved delivered clientCursor serverCursor cursorSynchronized inventorySynchronized cursorEmpty outcomeUnknown")
             if not ok and "observed" in output and not output.get("auditUnavailable"):
                 card = output["observed"]
                 for field in ("candidates", "newEntryIds", "screen", "lastClick"):

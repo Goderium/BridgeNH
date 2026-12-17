@@ -1,5 +1,6 @@
 package com.Goderium.BridgeNH.common.bridge;
 
+import com.Goderium.BridgeNH.common.structure.BogoCreativeInput;
 import com.Goderium.BridgeNH.util.BridgeException;
 import com.Goderium.BridgeNH.util.JsonData;
 import com.google.gson.JsonElement;
@@ -9,6 +10,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.inventory.GuiContainer;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.inventory.Container;
 import net.minecraft.inventory.ContainerChest;
@@ -30,6 +32,7 @@ final class ChestDelivery {
     private JsonObject block;
     private int window;
     private String screen;
+    private Frame confirmedClient;
 
     ChestDelivery(NativeGoals ops) { nativeOps = ops; }
 
@@ -108,7 +111,7 @@ final class ChestDelivery {
         return read(mc.thePlayer,false);
     }
 
-    private Frame sync(java.util.function.BiPredicate<Frame,Frame> check) throws Exception {
+    private Frame sync(ChestExchange plan) throws Exception {
         long end=System.nanoTime()+3000000000L;
         do {
             Frame authority=nativeOps.server(p -> read(p,true));
@@ -117,7 +120,19 @@ final class ChestDelivery {
                 last.add("server",summary(authority,lastSlot));
                 last.add("client",summary(observed,lastSlot));
             }
-            if (check.test(authority,observed)) return authority;
+            if (plan==null ? authority.cursor==0 && authority.same(observed) : plan.confirm(authority,observed)) {
+                confirmedClient=observed;
+                return authority;
+            }
+            if (plan!=null && plan.needsRefresh(authority,observed)) {
+                boolean resent=nativeOps.server(player -> {
+                    Frame current=read(player,true);
+                    Container open=player.openContainer;
+                    return !player.isChangingQuantityOnly && open.getCanCraft(player)
+                        && plan.refresh(authority,current,observed,() -> player.sendContainerToPlayer(open));
+                });
+                if (resent) last.addProperty("containerResent",true);
+            }
             Thread.sleep(35);
         } while (System.nanoTime()<end);
         throw new BridgeException("inventory_sync_unknown","No matching client/server inventory. Read back before continuing.");
@@ -128,7 +143,7 @@ final class ChestDelivery {
         lastSlot=-1;
         window=JsonData.integer(gui,"windowId",1,255);
         screen=JsonData.string(gui,"screenId");
-        return sync((server,client) -> server.cursor==0 && server.same(client));
+        return sync(null);
     }
 
     JsonObject synchronizedWindow(JsonObject target, JsonObject gui) throws Exception {
@@ -158,25 +173,68 @@ final class ChestDelivery {
         return read(player,true);
     }
 
-    void reconcile() {
+    static void reportCursors(JsonObject result, Frame server, Frame client) {
+        if (server!=null) result.addProperty("serverCursor",server.cursor);
+        else result.remove("serverCursor");
+        if (client!=null) result.addProperty("clientCursor",client.cursor);
+        else result.remove("clientCursor");
+        boolean matched=server!=null && client!=null && server.cursor>=0 && server.cursor==client.cursor;
+        boolean synced=matched && server.sameSlots(client);
+        result.addProperty("cursorSynchronized",matched);
+        result.addProperty("inventorySynchronized",synced);
+        result.addProperty("cursorEmpty",synced && server.cursor==0);
+    }
+
+    Frame reconcileServer() {
         JsonObject effects=nativeOps.effects;
         effects.addProperty("sourceIndex",sourceIndex);
         effects.addProperty("clickCount",clickIndex);
         if (last!=null && last.get("windowId").getAsInt()==window) effects.add("lastClick",last);
         effects.add("clicks",clicks);
-        if (block==null) return;
-        effects.add("chest",block);
-        effects.addProperty("observedWindow",window);
-        for (boolean server : new boolean[]{true,false}) {
-            String side=server?"serverCounts":"clientCounts";
+        Frame authority=null;
+        if (block!=null) {
+            effects.add("chest",block);
+            effects.addProperty("observedWindow",window);
             try {
-                Frame value=nativeOps.observeChest(server,this::local,this::readServer);
-                effects.add(side,summary(value,lastSlot));
+                authority=nativeOps.observeChestServer(this::readServer);
+                effects.add("serverCounts",summary(authority,lastSlot));
             } catch (Exception | LinkageError unavailable) {
-                effects.addProperty(side,"unavailable");
+                effects.addProperty("serverCounts","unavailable");
                 if (unavailable instanceof InterruptedException) Thread.currentThread().interrupt();
             }
         }
+        // Keep conservative flags even if the later client observation times out.
+        reportCursors(effects,authority,null);
+        return authority;
+    }
+
+    void reconcileClient(JsonObject state, Frame authority) {
+        Frame observed=null;
+        if (block!=null) {
+            try {
+                observed=local();
+                state.add("clientCounts",summary(observed,lastSlot));
+            } catch (RuntimeException | LinkageError unavailable) {
+                state.addProperty("clientCounts","unavailable");
+            }
+        }
+        reportCursors(state,authority,observed);
+    }
+
+    private void prepare(ChestExchange.Step first) {
+        Minecraft mc=Minecraft.getMinecraft();
+        Container open=mc.thePlayer.openContainer;
+        require(mc.currentScreen instanceof GuiContainer && ((GuiContainer)mc.currentScreen).inventorySlots==open
+            && open.getClass()==ContainerChest.class && open.windowId==window && screen.equals(nativeOps.screen()),
+            "Chest changed before input preparation.");
+        GuiContainer current=(GuiContainer)mc.currentScreen;
+        Slot slot=open.getSlot(first.slot);
+        // Use the same neutral input path as gui.slot_click. Never write a mod's takeability flag.
+        BogoCreativeInput.prepareSlotClick(current,slot,mc.thePlayer);
+        require(mc.currentScreen==current && current.inventorySlots==open && mc.thePlayer.openContainer==open
+            && open.windowId==window && open.getSlot(first.slot)==slot && slot.slotNumber==first.slot,
+            "Chest changed during input preparation.");
+        require(slot.canTakeStack(mc.thePlayer),"Chest slot is not ready for native input.");
     }
 
     private void dispatch(ChestExchange.Step step) {
@@ -200,10 +258,10 @@ final class ChestDelivery {
                     Frame observed=local();
                     if (clickIndex!=prior) last.add("predicted",summary(observed,lastSlot));
                     return observed;
-                },this::dispatch);
+                },this::prepare,this::dispatch);
                 return null;
             });
-            Frame confirmed=sync(plan::confirm);
+            Frame confirmed=sync(plan);
             last.addProperty("serverConfirmed",true);
             if (plan.complete()) return confirmed;
         }
@@ -345,8 +403,10 @@ final class ChestDelivery {
         Frame after=move(before,true,amount);
         require(after.count(false)==before.count(false)+amount && after.count(true)==initial+take-amount
             && after.cursor==0,"Delivery not balanced.");
-        return object("moved",moved,"delivered",amount,"retained",take-amount,"playerBefore",initial,
-            "playerAfter",after.count(true),"serverConfirmed",true,"clientConfirmed",true,"cursorEmpty",true,
+        JsonObject result=object("moved",moved,"delivered",amount,"retained",take-amount,"playerBefore",initial,
+            "playerAfter",after.count(true),"serverConfirmed",true,"clientConfirmed",true,
             "withdrawals",withdrawals,"clickCount",clickIndex,"clicks",clicks,"destinationBefore",before.count(false),"destinationAfter",after.count(false));
+        reportCursors(result,after,confirmedClient);
+        return result;
     }
 }

@@ -622,6 +622,37 @@ async def test_goal_partial_and_expired_window_receipts(compact_worker):
     assert "clicks" not in result["observed"]
 
 
+@pytest.mark.parametrize("remote,local,matched,empty", [
+    (32, 0, False, False), (0, 32, False, False), (None, 0, False, False),
+    (32, 32, True, False), (0, 0, True, True), (-1, -1, False, False),
+])
+async def test_partial_chest_cursors_are_two_sided(compact_worker, remote, local, matched, empty):
+    _, call, _, requests, replies = compact_worker
+    replies["bridge.health"]["nativeGoalVersion"] = 1
+    partial = dict(sourceIndex=1, confirmedTaken=64, windowId=3, clickCount=2,
+                   cursorEmpty=True, screenOpen=True, inventorySynchronized=True,
+                   serverCounts={"cursor":remote} if remote is not None else "unavailable",
+                   clientCounts={"cursor":local}, lastClick=dict(method="right", slot=0))
+    replies["goal.v1.control"] = dict(status="unknown", phase="withdraw",
+        code="inventory_sync_unknown", taskId="split", outcomeUnknown=True,
+        partialObservation=partial)
+    result = await call("task", op="progress", taskId="split")
+    assert not result["ok"] and not result["automaticReplayAllowed"] and size(result) <= 2048
+    card = result["observed"]
+    assert card["cursorEmpty"] is empty and card["cursorSynchronized"] is matched
+    assert card["inventorySynchronized"] is matched
+    assert card.get("serverCursor") == remote and card["clientCursor"] == local
+    assert not any(r.get("operation") == "goal.v1.run" for r in requests)
+
+
+def test_inventory_mismatch_keeps_window_open_even_if_cursors_look_empty():
+    from minecraft_codex_bridge.application.receipts import partial_card
+    for flag in (False, None):
+        card = partial_card(dict(serverCounts={"cursor": 0}, clientCounts={"cursor": 0},
+                                 inventorySynchronized=flag, cursorEmpty=True))
+        assert card["cursorSynchronized"] and not card["inventorySynchronized"] and not card["cursorEmpty"]
+
+
 def test_variant_and_handler_projection_preserve_candidates():
     from minecraft_codex_bridge.application.receipts import project
     variants = [dict(registryName="fixture:metal", metadata=i, displayName="plate"+str(i)) for i in range(99)]

@@ -12,7 +12,7 @@
 
 `application/goals.py` 校验扁平目标并附带会话与引用。运行文件按路径、绑定、文件身份、时间和大小缓存。`backend_supervisor.py` 按请求号分发响应，`backend_worker.py` 分离普通执行与等待、查询、插入、停止和交还的取消范围。绑定变更与重载仍独占连接。
 
-`GameBridge.prepareOperation` 在客户端线程检查策略、会话、世界和目标，写入前复核并接管。`GoalTasks` 管理单写入队列、请求身份、进度修订和中断。`NativeGoals` 编排线程间的有界等待。`GuiSnapshot` 统一生成界面观察并记录 ME 操作结束时的窗口身份。`ChestExchange` 分别处理每个来源栈的点击派发与同步确认。`ChestDelivery`、`RecipeGoals` 和 `AeGoals` 分别处理库存守恒、实时配方与书签、ME 配置与订单。只有所属游戏线程可访问玩家、界面和容器。
+`GameBridge.prepareOperation` 在客户端线程检查策略、会话、世界和目标，写入前复核并接管。`GoalTasks` 管理单写入队列、请求身份、进度修订和中断。`NativeGoals` 编排线程间的有界等待。`GuiSnapshot` 统一生成界面观察并记录 ME 操作结束时的窗口身份。`ChestExchange` 分别处理每个来源栈的点击派发与同步确认。箱内取物复用普通槽位点击的可选 BogoSorter 输入准备。事务已接受而客户端仍显示旧值时，集成服可重发已核实的窗口及光标状态。双端观察一致后才继续点击。`ChestDelivery`、`RecipeGoals` 和 `AeGoals` 分别处理库存守恒、实时配方与书签、ME 配置与订单。只有所属游戏线程可访问玩家、界面和容器。
 
 ## Python 包
 

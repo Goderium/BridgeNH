@@ -122,6 +122,7 @@ final class GoalTasksSelfTest {
         mountedFaces();
         splitBarrier();
         delayedTransfers();
+        acceptedWithoutPrediction();
         finalWindow();
         return checks;
     }
@@ -271,14 +272,14 @@ final class GoalTasksSelfTest {
             while (!exchange.complete()) {
                 callbacks++;
                 ChestDelivery.Frame old=visible;
-                exchange.dispatch(this::read,this::send);
+                exchange.dispatch(this::read,step -> {},this::send);
                 int sent=vanilla.clicks;
                 check(sent>initial && sent-initial<=33);
                 // Neither matching pre-click frames nor a delayed side proves success.
                 check(!exchange.confirm(old,old));
                 check(!exchange.confirm(server,old));
                 check(!exchange.confirm(old,server));
-                denied("goal_precondition",() -> exchange.dispatch(this::read,this::send));
+                denied("goal_precondition",() -> exchange.dispatch(this::read,step -> {},this::send));
                 check(vanilla.clicks==sent);
                 if (server.cursor!=0) {
                     check(!exchange.confirm(server,new ChestDelivery.Frame(server.counts,server.identities,3,-1)));
@@ -287,9 +288,13 @@ final class GoalTasksSelfTest {
                     check(!exchange.confirm(server,new ChestDelivery.Frame(server.counts,server.identities,3,1)));
                     visible=server;
                 }
+                if (hideCursor && server.cursor!=0) {
+                    check(!exchange.confirm(server,visible));
+                    check(exchange.refresh(server,server,visible,() -> visible=server));
+                }
                 check(exchange.confirm(server,visible));
             }
-            denied("goal_precondition",() -> exchange.dispatch(this::read,this::send));
+            denied("goal_precondition",() -> exchange.dispatch(this::read,step -> {},this::send));
             check(server.cursor==0 && server.same(visible));
         }
     }
@@ -318,7 +323,7 @@ final class GoalTasksSelfTest {
         DelayedChest invalid=new DelayedChest(new int[]{64,0,-1,0,0,0},false);
         invalid.server.identities[2]="untouched";
         ChestExchange pending=new ChestExchange(invalid.server,false,64,64);
-        pending.dispatch(invalid::read,invalid::send);
+        pending.dispatch(invalid::read,step -> {},invalid::send);
         String[] changed=invalid.server.identities.clone();
         changed[2]="substituted";
         ChestDelivery.Frame wrong=new ChestDelivery.Frame(invalid.server.counts,changed,3,0);
@@ -331,18 +336,79 @@ final class GoalTasksSelfTest {
         for (boolean changedCursor:new boolean[]{true,false}) {
             DelayedChest race=new DelayedChest(new int[]{64,0,0,0,0,0},false);
             ChestExchange plan=new ChestExchange(race.server,false,32,64);
-            plan.dispatch(race::read,race::send);
+            plan.dispatch(race::read,step -> {},race::send);
             ChestDelivery.Frame snapshot=race.server;
-            check(plan.confirm(snapshot,new ChestDelivery.Frame(snapshot.counts,snapshot.identities,3,0)));
+            check(!plan.confirm(snapshot,new ChestDelivery.Frame(snapshot.counts,snapshot.identities,3,0)));
+            check(plan.confirm(snapshot,snapshot));
             race.visible=new ChestDelivery.Frame(snapshot.counts,snapshot.identities,3,changedCursor ? 31 : 32);
             if (changedCursor) {
-                denied("goal_precondition",() -> plan.dispatch(race::read,race::send));
+                denied("goal_precondition",() -> plan.dispatch(race::read,step -> {},race::send));
                 check(race.vanilla.clicks==1);
             } else {
-                plan.dispatch(race::read,race::send);
+                plan.dispatch(race::read,step -> {},race::send);
                 check(plan.confirm(race.server,race.server) && plan.complete() && race.vanilla.clicks==2);
             }
         }
+    }
+
+    /** Accepted C0E/S32, with a locally denied pickup and no spontaneous slot or cursor update. */
+    private static void acceptedWithoutPrediction() throws Exception {
+        DelayedChest box=new DelayedChest(new int[]{64,0,0,0,0,64},false);
+        ChestDelivery.Frame original=box.visible;
+        ChestExchange plan=new ChestExchange(original,false,32,64);
+        int[] prepared={0}, refreshes={0};
+        denied("input_busy",() -> plan.dispatch(box::read,step -> {
+            throw new BridgeException("input_busy","held shortcut");
+        },box::send));
+        check(box.vanilla.clicks==0 && !plan.needsRefresh(original,original));
+        plan.dispatch(box::read,step -> {
+            check(step.slot==0 && step.button==1 && step.mode==0);
+            prepared[0]++;
+        },step -> {
+            check(prepared[0]==1);
+            box.send(step);
+        });
+        ChestDelivery.Frame held=box.server;
+        check(held.cursor==32 && held.count(false)==32 && held.count(true)==64);
+        check(!plan.needsRefresh(original,held));
+        check(!plan.refresh(held,original,original,() -> refreshes[0]++));
+        ChestDelivery.Frame foreign=new ChestDelivery.Frame(held.counts,held.identities,3,-1);
+        check(!plan.needsRefresh(held,foreign));
+        JsonObject partial=object();
+        ChestDelivery.reportCursors(partial,held,box.visible);
+        check(is(partial,"serverCursor","32") && is(partial,"clientCursor","0")
+            && is(partial,"cursorSynchronized","false") && is(partial,"cursorEmpty","false")
+            && is(partial,"inventorySynchronized","false"));
+        // One resend is allowed. Even 60 seconds of lost replies cannot re-arm the click.
+        for (int frame=0;frame<1200;frame++) {
+            check(!plan.confirm(held,box.visible));
+            check(plan.refresh(held,held,box.visible,() -> refreshes[0]++)==(frame==0));
+        }
+        denied("goal_precondition",() -> plan.dispatch(box::read,step -> prepared[0]++,box::send));
+        check(box.vanilla.clicks==1 && refreshes[0]==1 && prepared[0]==1);
+        // Window contents and cursor can be delivered in different packets.
+        box.visible=new ChestDelivery.Frame(held.counts,held.identities,3,0);
+        check(!plan.confirm(held,box.visible) && !plan.needsRefresh(held,box.visible));
+        box.visible=held;
+        check(plan.confirm(held,box.visible) && !plan.complete());
+        ChestDelivery.reportCursors(partial,held,held);
+        check(is(partial,"cursorSynchronized","true") && is(partial,"cursorEmpty","false"));
+        plan.dispatch(box::read,step -> prepared[0]++,box::send);
+        check(plan.refresh(box.server,box.server,box.visible,() -> { refreshes[0]++; box.visible=box.server; }));
+        check(plan.confirm(box.server,box.visible) && plan.complete());
+        check(refreshes[0]==2 && prepared[0]==2 && box.vanilla.clicks==2);
+        check(box.server.count(true)==96 && box.server.count(false)==32 && box.server.cursor==0);
+        ChestDelivery.reportCursors(partial,box.server,box.visible);
+        check(is(partial,"cursorEmpty","true") && is(partial,"inventorySynchronized","true"));
+        ChestDelivery.reportCursors(partial,box.server,original);
+        check(is(partial,"cursorEmpty","false") && is(partial,"inventorySynchronized","false"));
+        ChestDelivery.reportCursors(partial,foreign,foreign);
+        check(is(partial,"cursorEmpty","false") && is(partial,"cursorSynchronized","false"));
+        JsonObject missing=object("serverCursor",0,"cursorEmpty",true);
+        ChestDelivery.reportCursors(missing,null,original);
+        check(!missing.has("serverCursor") && is(missing,"cursorEmpty","false"));
+        ChestDelivery.reportCursors(missing,held,null);
+        check(!missing.has("clientCursor") && is(missing,"serverCursor","32") && is(missing,"cursorEmpty","false"));
     }
 
     private static void finalWindow() {

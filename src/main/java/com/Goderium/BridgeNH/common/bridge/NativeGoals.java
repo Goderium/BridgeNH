@@ -174,22 +174,23 @@ final class NativeGoals {
         return bridge.bookmarkGoal(job,action,handler,effects);
     }
 
-    <T> T observeChest(boolean server,Callable<T> local,java.util.function.Function<EntityPlayerMP,T> remote)
+    <T> T observeChestServer(java.util.function.Function<EntityPlayerMP,T> remote)
             throws ExecutionException, InterruptedException {
-        return bridge.goalObservation(job,server,() -> server ? remote.apply(bridge.goalServerPlayer()) : local.call());
+        return bridge.goalObservation(job,true,() -> remote.apply(bridge.goalServerPlayer()));
     }
 
     final JsonObject effects = new JsonObject();
     ChestDelivery delivery;
 
     private JsonObject reconcile() {
-        if (delivery != null) delivery.reconcile();
+        ChestDelivery.Frame authority = delivery == null ? null : delivery.reconcileServer();
         try {
             JsonObject observed = bridge.goalObservation(job, false, () -> {
                 Minecraft mc = Minecraft.getMinecraft();
                 String id = screen();
-                JsonObject state = object("screenId",id,"screenOpen",!id.isEmpty(),
-                    "cursorEmpty",mc.thePlayer.inventory.getItemStack()==null);
+                JsonObject state = object("screenId",id,"screenOpen",!id.isEmpty());
+                if (delivery == null) state.addProperty("cursorEmpty",mc.thePlayer.inventory.getItemStack()==null);
+                else delivery.reconcileClient(state,authority);
                 if (!id.isEmpty()) {
                     state.addProperty("screen",mc.currentScreen.getClass().getName());
                     if (mc.thePlayer.openContainer != null) state.addProperty("windowId",mc.thePlayer.openContainer.windowId);
@@ -220,8 +221,10 @@ final class NativeGoals {
                     args=client(() -> AeGoals.resolveAt(Minecraft.getMinecraft(),moved,effects));
                 }
                 result = open(args);
-                if ("net.minecraft.client.gui.inventory.GuiChest".equals(text(result,"screen")))
-                    result = new ChestDelivery(this).synchronizedWindow(args, result);
+                if ("net.minecraft.client.gui.inventory.GuiChest".equals(text(result,"screen"))) {
+                    delivery = new ChestDelivery(this);
+                    result = delivery.synchronizedWindow(args, result);
+                }
                 break;
             case "gui.dismiss": result = write("gui.close", object("screenId",args.get("screenId"))); break;
             case "gui.set":

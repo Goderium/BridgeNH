@@ -41,6 +41,8 @@ final class ChestExchange {
     private final List<Step> steps=new ArrayList<>();
     private int sent;
     private Frame ready;
+    private Frame beforePending;
+    private int refreshedThrough;
     private boolean complete;
 
     ChestExchange(Frame start, boolean deposit, int quantity, int limit) throws Exception {
@@ -60,34 +62,47 @@ final class ChestExchange {
             require(steps.get(i).cursor>0 && steps.get(i).mode==0,"Only one source stack per exchange.");
     }
 
-    /** Never resubmit a pending step. Continue in this callback only on an exact split prediction. */
-    void dispatch(Supplier<Frame> local, Consumer<Step> send) {
+    /** The optional GUI input hook must run before prediction, on the actual window. */
+    void dispatch(Supplier<Frame> local, Consumer<Step> prepare, Consumer<Step> send) {
         require(ready!=null && !complete,"A transfer is already pending or complete.");
+        prepare.accept(steps.get(sent));
         Frame before=local.get();
-        require(before.same(ready) || (sent>0 && before.sameSlots(ready) && before.cursor==steps.get(sent-1).cursor),
-            "Chest or cursor changed before click.");
+        require(before.same(ready),"Chest or cursor changed before click.");
         ready=null;
         while (sent<steps.size()) {
+            beforePending=before;
             Step step=steps.get(sent++);
             send.accept(step);
-            // The last click (including every Shift) always goes straight to the two-sided barrier.
-            if (sent==steps.size() || !step.matches(start,local.get(),limit)) return;
+            if (sent==steps.size()) return;
+            before=local.get();
+            if (!step.matches(start,before,limit)) return;
         }
     }
 
-    /** Poll observations only. The server must prove the held quantity even on a client
-     * that has received the slot changes but has not rendered the intermediate cursor. */
+    private boolean expected(Frame server) {
+        return ready==null && !complete && sent>0 && steps.get(sent-1).matches(start,server,limit);
+    }
+
+    /** A successful transaction can suppress slot updates even if local pickup was skipped.
+     * Accept only the known before/after observations and never refresh an unrelated change. */
+    boolean needsRefresh(Frame server, Frame client) {
+        if (sent==refreshedThrough || !expected(server) || server.same(client)) return false;
+        return (client.sameSlots(beforePending) || client.sameSlots(server))
+            && (client.cursor==0 || client.cursor==beforePending.cursor || client.cursor==server.cursor);
+    }
+
+    /** Called on the integrated server after rechecking the bound container and transaction. */
+    boolean refresh(Frame observed, Frame current, Frame client, Runnable resend) {
+        if (!observed.same(current) || !needsRefresh(current,client)) return false;
+        refreshedThrough=sent;
+        resend.run();
+        return true;
+    }
+
     boolean confirm(Frame server, Frame client) {
-        if (ready!=null || complete || sent==0) return false;
-        Step step=steps.get(sent-1);
-        if (!step.matches(start,server,limit) || !server.sameSlots(client)) return false;
-        if (sent==steps.size()) {
-            if (client.cursor!=0) return false;
-            complete=true;
-        } else {
-            if (client.cursor!=server.cursor && client.cursor!=0) return false;
-            ready=client;
-        }
+        if (!expected(server) || !server.same(client)) return false;
+        if (sent==steps.size()) complete=true;
+        else ready=client;
         return true;
     }
 

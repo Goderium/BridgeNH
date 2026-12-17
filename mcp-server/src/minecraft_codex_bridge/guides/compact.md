@@ -17,4 +17,4 @@ Compatibility calls use `op` and `args`. Use `mcb_observe` or `mcb_call` for sec
 
 Observe again when references expire. Window slots and player inventory indices are distinct. Use `detail="full"` for the original result. Look up a capability ID for recovery guidance and a receipt ID for retained details. Stop writes after partial completion, unknown effects or manual release. Reconcile orders by their original ID. Reserve the virtual mouse for missing semantic gestures. Report and record any required desktop input immediately.
 
-Refresh the target and `windowRef` after policy or screen changes. After interruption check `observed` for the window, cursor and counts on both sides. Dispatched actions can still take effect. Never replay them.
+Refresh the target and `windowRef` after policy or screen changes. After interrupted delivery compare `clientCursor` and `serverCursor` in `observed`. Keep the window open unless both inventories match and both cursors are empty. Never replay clicks.
