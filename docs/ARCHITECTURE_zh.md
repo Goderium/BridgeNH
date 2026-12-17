@@ -10,6 +10,10 @@
 
 `application/references.py` 保存短期观察，`ReferenceGuard` 在客户端线程核对世界和目标。`OperationPolicyRules` 保留最终裁决权。`application/receipts.py` 提取操作结果，`application/audit.py` 将普通记录交给有界后台队列，错误和恢复证据同步写入独立的 SQLite 保留区。每类最多保留 256 条，每条压缩后最多 256 KiB。
 
+`application/goals.py` 校验扁平目标并附带会话与引用。运行文件按路径、绑定、文件身份、时间和大小缓存。`backend_supervisor.py` 按请求号分发响应，`backend_worker.py` 分离普通执行与等待、查询、插入、停止和交还的取消范围。绑定变更与重载仍独占连接。
+
+`GameBridge.prepareOperation` 在客户端线程检查策略、会话、世界和目标，写入前复核并接管。`GoalTasks` 管理单写入队列、请求身份、进度修订和中断。`NativeGoals` 编排线程间的有界等待。`GuiSnapshot` 统一生成界面观察。`ChestDelivery`、`RecipeGoals` 和 `AeGoals` 分别处理库存守恒、实时配方与书签、ME 配置与订单。只有所属游戏线程可访问玩家、界面和容器。
+
 ## Python 包
 
 以下路径相对 `mcp-server/src/minecraft_codex_bridge/`。

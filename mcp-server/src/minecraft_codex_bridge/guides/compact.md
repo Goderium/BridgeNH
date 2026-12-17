@@ -4,9 +4,14 @@ Check the conversation with `mcb_connection`. List Prism instances with `mcb_cli
 
 ## Goals and arguments
 
-Select a goal with `op` and place native arguments in `args`. Prefer combined arrival and interaction, batch settings, inventory moves and AE orders. Use `mcb_help(tool="mcb_inventory",op="chest")` for goal arguments or `mcb_help(topic="tools",query="chest")` for discovery. Use `mcb_observe` for read-only tools or `mcb_call` for other operations. Never nest call envelopes.
+Use flat fields for native goals and a unique `requestId` for every write. For example, `mcb_interact({"op":"open","requestId":"open-1","x":8,"y":64,"z":8})` combines arrival, interaction and slot verification. Substitute an observed `targetRef` for block coordinates. Supply `stand` for explicit feet coordinates.
 
-Read a block with `mcb_observe({"op":"block","args":{"x":8,"y":64,"z":8}})`. Use `mcb_gui({})` for window and stack references. Retrieve a saved result with `mcb_state({"op":"receipt","receiptId":"<id>"})`. Use `mcb_backend` for worker status and restart. Pass original guide names as secondary arguments, for example `mcb_observe({"tool":"mcb_window"})`.
+- With `mcb_inventory` use `deliver` to withdraw `take` across `sources`, deposit `amount` in `to` and retain the rest. Use ordinary single chests and untagged items in an integrated world.
+- With `mcb_ae` use `setup` at the host coordinates to apply `settings` and `priority` and verify after reopening. Use `mcb_gui` with `set` and `windowRef` on the open ME host. Use `craft` for terminal orders and pickup. Choose reads from the screen's `supportedScopes`.
+- With `mcb_nei` use `recipe` with `item`, `meta` and `machine`. When `bookmark=true`, retain `groupRef` and use `remove` to clear the temporary recipe group after use.
+- Set `defer=true` for long jobs. On `running`, use `mcb_task` with `wait`, `taskId` and `revision`. Use `insert` to append a step, `stop` to stop further actions and `handoff` to return control. Reconcile submitted orders separately.
+
+Compatibility calls use `op` and `args`. Use `mcb_observe` or `mcb_call` for secondary tools. Request hints with `mcb_help(tool="mcb_inventory",op="deliver")` and retrieve the original receipt with `mcb_state({"op":"receipt","receiptId":"<id>"})`.
 
 ## References and recovery
 

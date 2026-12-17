@@ -4,9 +4,14 @@
 
 ## 目标与参数
 
-核心工具用 `op` 选择目标，原生参数放入 `args`。优先使用一次到达并交互、批量设置、库存移动和 AE 订单。用 `mcb_help(tool="mcb_inventory",op="chest")` 直接查询目标参数，或用 `mcb_help(topic="tools",query="chest")` 检索业务名。只读业务工具可用 `mcb_observe`，其他工具用 `mcb_call`。批次不嵌套调用入口。
+核心目标直接使用同级字段。每次写入指定唯一 `requestId`。例如 `mcb_interact({"op":"open","requestId":"open-1","x":8,"y":64,"z":8})` 到位、交互并核对槽位。已观察方块可用 `targetRef` 代替坐标。需要指定站位时增加 `stand`。
 
-示例：`mcb_observe({"op":"block","args":{"x":8,"y":64,"z":8}})` 读取目标。`mcb_gui({})` 返回窗口与物品引用。`mcb_state({"op":"receipt","receiptId":"<id>"})` 读取原回执。`mcb_backend` 处理后台状态与热重启。指南中的原工具名用作二级调用参数，例如 `mcb_observe({"tool":"mcb_window"})`。
+- `mcb_inventory` 的 `deliver` 从 `sources` 合计取出 `take` 件，将其中 `amount` 件存入 `to`，其余留在背包。限单机普通单箱和无标签物品。
+- `mcb_ae` 的 `setup` 按坐标批量应用 `settings` 和 `priority`，重开核对。当前 ME 窗口可用 `mcb_gui` 的 `set` 和 `windowRef`。终端按 `craft` 下单并取货。按窗口的 `supportedScopes` 选择查询。
+- `mcb_nei` 的 `recipe` 按 `item`、`meta` 和 `machine` 筛选。设置 `bookmark=true` 后保留 `groupRef`，使用完毕用 `remove` 清理临时配方组。
+- 长任务指定 `defer=true`。返回 `running` 时用 `mcb_task` 的 `wait` 传回 `taskId` 和 `revision`。用 `insert` 追加步骤，`stop` 停止后续动作，`handoff` 交还控制权。已提交的订单需单独核对。
+
+兼容操作用 `op` 和 `args`，二级工具用 `mcb_observe` 或 `mcb_call`。按需用 `mcb_help(tool="mcb_inventory",op="deliver")` 读取参数提示。用 `mcb_state({"op":"receipt","receiptId":"<id>"})` 读取原回执。
 
 ## 引用与恢复
 

@@ -15,6 +15,10 @@ production plans belong to task scripts, not permanent tool handlers.
 
 `application/references.py` holds short-lived observations. `ReferenceGuard` checks the world and target on the client thread. `OperationPolicyRules` retains final authority. `application/receipts.py` selects effect evidence. `application/audit.py` queues routine records and synchronously writes errors and recovery evidence to separate SQLite retention classes. Each class holds up to 256 records of up to 256 KiB compressed each.
 
+`application/goals.py` validates flat goals and supplies the session and references. Runtime caching checks the path, binding, file identity, timestamps and size. `backend_supervisor.py` routes replies by ID. `backend_worker.py` gives execution, wait, progress, insert, stop and handoff independent cancellation scopes. Rebinding and reload retain exclusive admission.
+
+`GameBridge.prepareOperation` checks policy, session, world and target on the client thread. A write rechecks admission and acquires control before execution. `GoalTasks` owns the single writer, request identities, revisions and interruption. `NativeGoals` coordinates bounded waits across queues. `GuiSnapshot` builds screen observations. `ChestDelivery`, `RecipeGoals` and `AeGoals` handle inventory conservation, live recipes and bookmarks, and ME settings and orders respectively. Only the owning game threads access players, screens and containers.
+
 ## Python package
 
 Paths below are relative to `mcp-server/src/minecraft_codex_bridge/`.

@@ -8,13 +8,29 @@
 
 默认 `MCB_TOOL_MODE=compact`。直接管理入口为 `mcb_clients`、`mcb_connection` 和 `mcb_backend`。其余固定入口为 `mcb_policy`、`mcb_help`、`mcb_state`、`mcb_observe`、`mcb_move`、`mcb_interact`、`mcb_gui`、`mcb_inventory`、`mcb_nei`、`mcb_ae`、`mcb_dialogue`、`mcb_task` 和 `mcb_call`。`mcb_compaction_cursor` 保持独立。`legacy` 显式公开原工具目录和原回执。下文沿用业务原名。
 
-`mcb_help()` 返回快速入门。指定 `topic` 获取索引，按 `section` 读取正文。`topic="tools"` 按当前策略列出操作，未绑定时标记 `unfiltered`。指定 `tool` 或目标的 `tool` 与 `op` 获取原参数 schema 与限制，指定 `capability` 获取说明。使用 `nextOffset` 续页。绑定、策略或目录改变后重新查询。
+`mcb_help()` 返回快速入门。指定 `topic` 获取索引，按 `section` 读取正文。`topic="tools"` 按当前策略列出操作，未绑定时标记 `unfiltered`。指定 `tool` 或目标的 `tool` 与 `op` 获取字段提示与限制。大型业务 schema 需指定 `detail="full"`，指定 `capability` 获取说明。使用 `nextOffset` 续页。绑定、策略或目录改变后重新查询。
 
-目标入口通过 `op` 选择动作，`args` 携带原参数。二级调用通过 `mcb_observe`（限只读）或 `mcb_call` 传入 `tool` 和 `args`。前端随请求传递对话、绑定代次与目录指纹。管理工具和钩子直接调用。旧式 `mcb_sequence.call` 仅在 `legacy` 中使用。
+原生目标的参数与 `op` 同级。兼容动作通过 `args` 携带原参数。二级调用通过 `mcb_observe`（限只读）或 `mcb_call` 传入 `tool` 和 `args`。前端随请求传递对话、绑定代次与目录指纹。管理工具和钩子直接调用。旧式 `mcb_sequence.call` 仅在 `legacy` 中使用。
 
 `targetRef`、`windowRef` 和 `stackRef` 与 `args` 同级。引用限于当前绑定、会话、世界、维度、策略修订及交还控制权代次，最长 90 秒，单个 worker 保存最近 512 项。仅对具备完整身份的无标签物品栈签发物品引用。`bridge.health.referenceEpoch` 跟踪客户端世界对象变化。客户端在原有 `/v1/call` 队列内检查可选 `referenceGuard` 的上下文与目标。收到 `stale_reference` 时重新观察。
 
 `detail="full"` 或 `debug=true` 请求完整业务结果。`mcb_state(op="receipt",receiptId=...)` 读取同对话和客户端留存的详情。过大的记录可能仅保留摘要、恢复标识及哈希。普通日志和知识提炼异步执行。错误、部分完成、未知效果与订单记录在返回前写入本地。`auditUnavailable` 表示留存失败。`playerHandoff` 和 `policyChange` 随发现变化的调用返回。效果未知时按原标识核对，禁止自动重放。
+
+### 原生目标 v1
+
+`bridge.health.nativeGoalVersion=1` 表示已实现原生目标。沿用带认证的 `/v1/call`。适配器按对话、绑定代次与会话附加 `owner` 和 `session`，目标请求携带 `referenceGuard` 及交还控制权计数。当前版本限单机集成服务器。使用旧版客户端时选择原业务入口。参数提示在绑定和会话相同的条件下复用最近 5 秒内核验的策略，客户端在执行时重新裁决。
+
+- `goal.v1.read` 支持 `observe.at`、`inventory.slots`、`gui.window` 和 `ae.host`。读取 ME 配置需要高效生存或更高的机器观察权限。GUI 的 `supportedScopes` 按界面列出可读范围，`cpu` 和 `requests` 分别要求 CPU 窗口和请求终端。
+- `goal.v1.run` 以业务 `requestId` 标识写入，最多等待 5 秒。`goal.v1.submit` 对应 `defer=true`，接收后立即返回。`taskId` 沿用业务请求号，独立于 HTTP 请求号。单次任务限 120 秒。只读策略禁止这些写入。
+- `goal.v1.control` 使用 `mcb_task`。按 `taskId` 查询 `progress` 或停止 `stop`。`wait` 按 `revision` 等待变化，`waitMs` 上限 4000。`insert` 用独立请求号追加一个 `next`，其中 `goal` 为完整目标名，其余为同级业务字段。最多追加 8 步，执行前复核策略。禁止嵌套控制、身份字段和依赖原窗口的步骤。`handoff` 交还控制权。停止或交还后，已提交的合成仍需核对。
+
+坐标目标使用 `x/y/z`，方块目标可用 `targetRef`。`move.arrive` 使用脚部坐标。`interact.open` 可指定 `stand`。到位和开箱流程要求 `movement=tp` 与实际传送权限。`inventory.deliver` 依次从 1 至 8 个 `sources` 取出共 `take` 件，向不同的 `to` 单箱存入 `amount` 件。源箱和目标箱均须为普通 27 槽单箱。用 `item` 和 `meta` 指定无标签物品，或沿用首箱的 `stackRef`。每次点击后核对服务端与客户端的槽位、背包和光标。兼容接口 `gui.chest_transfer` 在客户端尚未读到变化时返回 `unknown`。
+
+`ae.setup` 按坐标应用 `settings` 和 `priority`，`gui.set` 使用已观察 ME 窗口的 `windowRef`。修改后重开并核对服务端优先级。`gui.dismiss` 按窗口引用关闭界面。`ae.craft` 要求放置的终端、`item`、`meta` 和 1 至 64 的 `amount`，总线部件另传 `part`（`side`、`registryName`、`metadata`）。仅接受无标签物品。按原生订单标识核对交付。可见库存差额仅反映当前终端视图，其他网络操作也可改变数量。
+
+`nei.recipe` 按产物的 `item` 和 `meta` 打开配方，用 `machine` 精确选择 GT 配方池键、唯一处理器 ID 或名称，读取匹配页面的首条配方。`bookmark=true` 返回新建临时配方组的 `groupRef`，交由 `nei.remove` 整组清理。
+
+`running` 时继续查询原任务。出现 `unknown`、`cancelled`、策略变化或人工交还时停止后续动作，核对已有结果。每个客户端会话最多保留 1024 个主任务身份和最近 32 个任务的完整结果。`resultExpired` 表示仅保留身份与状态。相同请求号和声明只查询原记录，冲突请求被拒绝。丢失回执后禁止自动重放。
 
 ## 传输、取消与绑定
 
