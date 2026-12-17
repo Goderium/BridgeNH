@@ -64,13 +64,14 @@ class Compact:
         self.audit = Audit(worker.adapter)
         self.refs = References()
         self.policy = None
+        self.nei_discovery = None
         self.cached = None
         self.screen = None
         self.interface = None
         self.revision = None
 
     def invalidate(self):
-        self.cached = self.policy = self.screen = self.interface = None
+        self.cached = self.policy = self.screen = self.interface = self.nei_discovery = None
         self.refs.observe(None, {})
 
     def observe(self, binding, health):
@@ -79,6 +80,12 @@ class Compact:
         revision = (self.policy or {}).get("revision")
         self.cached = ((tuple(binding), health.get("sessionId"), revision)
                        if health.get("nativeGoalVersion") == 1 and type(revision) is int else None)
+        self.nei_discovery = None
+        if (self.cached and self.refs.current and health.get("guardedNeiReads") is True
+                and (health.get("readiness") or {}).get("localIntegratedServer") is True):
+            credentials = self.worker.client.configuration.read()
+            if credentials.session_id == self.cached[1]:
+                self.nei_discovery = (credentials, health)
         if self.screen != (health.get("readiness") or {}).get("screenKind"):
             self.interface = None
         self.screen = (health.get("readiness") or {}).get("screenKind")
@@ -95,7 +102,7 @@ class Compact:
                         *(effective.get(key) for key in ("machineRead", "direct", "supply", "canTeleport", "qa")))
             if signature(current) != signature(previous):
                 self.refs.clear("Policy changed. Observe the target or read mcb_gui op=window again.")
-                self.cached = None
+                self.cached = self.nei_discovery = None
                 return {"previous": previous.get("revision"), "revision": current.get("revision"),
                         "selected": current.get("selected"), "available": current.get("available")}
         return None
@@ -208,16 +215,27 @@ class Compact:
             # From this point cancellation, replay checks, validation, telemetry and
             # checkpoints all identify the underlying operation, never the alias.
             params.update(name=name, arguments=args, resolved=True)
+            discovery = None
+            if (self.nei_discovery and self.cached and self.refs.current and spec.read_only
+                    and spec.operation in ("nei.view", "nei.inspect", "nei.bookmarks")
+                    and self.cached == (tuple(stamp), self.refs.current.session, self.refs.current.policy)
+                    and self.nei_discovery[0] == worker.client.configuration.read()):
+                guard = guard or self.refs.resolve({}, stamp, spec, args)
+                if args.get("screenId"):
+                    guard["screenId"] = args["screenId"]
+                discovery = self.nei_discovery
             adapter.last_health = None
             adapter.audit = self.audit
             try:
-                with reference_scope(guard):
+                with reference_scope(guard, discovery):
                     result = types.CallToolResult.model_validate(await worker.dispatch("call_tool", params))
             finally:
                 adapter.audit = None
             value = result.structuredContent
             if adapter.last_health:
                 event = self.observe(stamp, adapter.last_health) or event
+            if discovery and not value.get("ok"):
+                self.invalidate()
             if value.get("ok") and isinstance(value.get("data"), dict):
                 state = value["data"]
                 if "screenKind" in state:

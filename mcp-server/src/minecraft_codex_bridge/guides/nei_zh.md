@@ -55,7 +55,7 @@
 
 ## 先确认焦点，悬停和按键来源
 
-Agent 优先读取当前客户端的 `mcb_gui`，`mcb_gui_widgets`，`mcb_inventory`，`mcb_gui_tooltip`，当前配方页的 `mcb_nei`，必要时精确身份的 `mcb_item`。当前实际 ItemStack 的 `getTooltip` 比重建的 registryName + metadata 堆叠更能反映 NBT/状态；控件提示读取支持的公开适配并返回 coverage。数据不足才核对本地该版本源码，不把静态指南视为实时 GUI 状态。只有渲染/布局验证确有必要或用户许可时截图，不默认用截图识别物品和 tooltip。`gui.tooltip` 不改变真实hover，语义打开/导航使用下述独立接口。
+优先用 `mcb_gui`、`mcb_gui_widgets`、`mcb_inventory`、`mcb_gui_tooltip` 和 `mcb_nei` 读取当前界面，必要时按精确身份查 `mcb_item`。实际物品栈的 `getTooltip` 可反映 NBT 和状态。核对控件提示的 coverage，信息不足时查对应版本源码。仅在验证渲染、布局或用户许可时截图。`gui.tooltip` 不改变悬停状态，打开和导航使用专用接口。
 
 `mcb_nei({"screenId":"当前screenId"})` 读取当前 NEI GuiRecipe 的公开 handler，recipe indices，PositionedStack 输入/输出/其它物品和候选。offset 默认 0，limit 默认 4 且最多 16；按返回的分页信息明确选择下一页，不自动全量遍历。`includeTooltips` 默认 false，需要时明确开启以读取实际 ItemStack.getTooltip，advanced 不模拟修饰键。NEI 虚拟堆叠不是 container slotNumber，不能直接传入 mcb_slot_click。支持的GT配方附gregTech：原始物品/流体输入输出，rawEUt/rawDurationTicks，概率/metadata条件及displayOverclock；后者仅NEI显示计算，不能代替实际机器超频。查看coverage/provider errors，未适配自定义绘制文本仍是未知，不得将缺失字段视为 0。查询不枚举全局配方数据库/配方图，不改变界面或执行实体R/U/A。
 
@@ -173,6 +173,10 @@ Ctrl+左键还有依赖服务端 NEI 与 infinite handler 的无限物品分支�
 物品/配方/整组删除、数量及排序使用上述原生书签接口。favorite 配方树创建及仍标明“原生限定”的其他手势保留各自覆盖边界。普通原生点击仍需当前 screenId、坐标和目标证据；`mcb_nei_navigate(action="page")` 只翻配方页。
 
 ## 搜索
+
+`mcb_nei({"op":"recipe","name":"铁板","requestId":"query-1"})` 按客户端语言查找物品。仅唯一精确匹配的无标签物品可直接指定 `machine` 和 `bookmark=true`。若 `selectionRequired`，将选定候选的注册名和元数据传给 `item` 和 `meta`，换用新请求 ID。
+
+`view` 用 `contextToken` 和 `nextOffset` 续读。遇 `detailsRequired` 用 `detail="full"`。分别核对 `guiChanged` 和 `bookmarksWritten`。`not_found` 且未写入时可修正目标，写入不明时按原任务和新增 ID 核对。
 
 F 在参考版本聚焦可见的全局搜索框，不是旧教程的 Ctrl+F。右键清空，左键双击切换背包匹配高亮；聚焦时 Up/Down 切换历史。widgetAutofocus 可配置，不假设打开背包自动聚焦。
 

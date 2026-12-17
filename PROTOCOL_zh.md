@@ -28,7 +28,9 @@
 
 `ae.setup` 按坐标应用 `settings` 和 `priority`，`gui.set` 使用已观察 ME 窗口的 `windowRef`。修改后重开并核对服务端优先级。`gui.dismiss` 按窗口引用关闭界面。`ae.craft` 要求放置的终端、`item`、`meta` 和 1 至 64 的 `amount`。单个挂载终端自动选择。遇到 `ambiguous_part` 时通过 `observe.at` 读取并指定 `part`（`side`、`registryName`、`metadata`）。方块引用保留已观察的挂载面，普通开窗也可通过 `part` 指定挂载面。仅接受无标签物品。按原生订单标识核对交付。可见库存差额仅反映当前终端视图，其他网络操作也可改变数量。配置流程复核后关闭窗口。配置或取货完成时，`screenOpen` 表示最终界面状态。对仍与玩家容器匹配的窗口，使用本次回执中的 `windowRef`。若引用缺失，先重新观察窗口。
 
-`nei.recipe` 按产物的 `item` 和 `meta` 打开配方，用 `machine` 精确选择 GT 配方池键、唯一处理器 ID 或名称，读取匹配页面的首条配方。不添加书签时可省略 `machine`，获取有限数量的候选处理器。`bookmark=true` 等待处理器实例、原始配方索引和可见控件匹配后添加书签，返回临时配方组的 `groupRef`，交由 `nei.remove` 整组清理。失败后先核对 `guiOpened`、`bookmarkState` 和 `newEntryIds`。紧凑回执保留产物栈提供的 `displayName`。候选列表的 `omitted` 按 `handlerCount` 减去实际返回项数计算。
+`nei.recipe` 接受本地化产物名 `name`，或注册名 `item` 与可选的 `meta`。优先精确匹配，其次按不区分大小写的子串匹配。唯一匹配的无标签物品可打开配方。仅精确名称或明确的物品身份可添加书签。出现 `selectionRequired` 时核对 `itemCandidates`、`itemCount` 和 `omitted`。带标签的候选需改用保留 NBT 的物品栈来源。省略 `machine` 可获取有限数量的处理器候选，也可指定唯一的处理器名称、ID 或 GT 配方池键。客户端读取匹配页面的首条配方。`bookmark=true` 时先核实处理器实例、原始配方索引和可见控件，再返回临时配方组的 `groupRef`，供 `nei.remove` 整组清理。
+
+`guiChanged` 表示界面变化，`bookmarksWritten` 表示书签写入。派发书签操作前若未找到物品、配方或处理器，返回 `not_found` 并明确未写入。写入结果不确定时按原任务核对 `bookmarkState` 和 `newEntryIds`。紧凑 NEI 视图分页保留 `contextToken`，`nextOffset` 只推进实际返回的行数，`omitted` 表示本页裁剪行数。单项超过紧凑预算时使用 `detail="full"`。
 
 在集成服的创造模式中，服务端核对目标方块及背包未变。继续操作前检查 `serverConfirmed`。界面或策略变化后重新获取窗口和物品引用。计时按四种 `goal.v1.*` 操作分别统计。
 

@@ -220,6 +220,10 @@ public final class GoalTasks {
             completed++;
             if (!queue.isEmpty()) {
                 check();
+                // The completed write is accounted for in steps. A later lookup
+                // miss must not inherit uncertainty from its confirmed predecessor.
+                dispatched = false;
+                readback = null;
                 return queue.removeFirst();
             }
             status = "completed";

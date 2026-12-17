@@ -454,7 +454,8 @@ public class GameBridge {
 
     private JsonObject prepare(String operation, JsonObject supplied, GameQueue.Control control, long expectedReleaseCount,
             JsonObject reference, GoalTasks.Job inner) throws ExecutionException, InterruptedException {
-        if (!OperationPolicyRules.observesOrReleases(operation, supplied))
+        if (!OperationPolicyRules.observesOrReleases(operation, supplied)
+                || (reference != null && operation.startsWith("nei.")))
             control.guardExecution(() -> background.requireGeneration(expectedReleaseCount));
         return clientQueue.await(clientQueue.submit(() -> {
             Minecraft client = Minecraft.getMinecraft(); refreshServerContext(client);

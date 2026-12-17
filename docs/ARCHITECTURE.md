@@ -19,6 +19,8 @@ production plans belong to task scripts, not permanent tool handlers.
 
 `GameBridge.prepareOperation` checks policy, session, world and target on the client thread. A write rechecks admission and acquires control before execution. `GoalTasks` owns the single writer, request identities, revisions and interruption. `NativeGoals` coordinates bounded waits across queues. `GuiSnapshot` builds screen observations and captures the final window identity for ME workflows. `ChestExchange` separates dispatch from confirmation for each source stack. Chest extraction uses the same optional BogoSorter input preparation as ordinary slot clicks. When an accepted transaction leaves stale client state, the integrated server can resend the verified window and cursor. Further clicks require matching observations. `ChestDelivery`, `RecipeGoals` and `AeGoals` handle inventory conservation, live recipes and bookmarks, and ME settings and orders respectively. Only the owning game threads access players, screens and containers.
 
+`NeiItemSearch` scans the current NEI variant list on demand in client-thread slices. Catalog or language changes invalidate a pending scan. Name resolution uses the current display name and an English fallback when the client supplies the corresponding translation. `guardedNeiReads` permits compact discovery reuse for `nei.view`, `nei.inspect` and `nei.bookmarks` in an integrated world. The client checks session, world epoch, policy revision, dimension, screen and emergency generation. A failed guarded read invalidates discovery without retry. Writes retain the ordinary control checks.
+
 ## Python package
 
 Paths below are relative to `mcp-server/src/minecraft_codex_bridge/`.

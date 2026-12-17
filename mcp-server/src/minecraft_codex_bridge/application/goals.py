@@ -17,7 +17,7 @@ FIELDS = {
     "move.arrive": "x y z", "interact.open": "x y z stand part", "observe.at": "x y z",
     "inventory.slots": "", "inventory.deliver": "item meta take amount sources to",
     "gui.window": "", "gui.dismiss": "", "gui.set": "settings priority",
-    "nei.recipe": "item meta machine bookmark", "nei.remove": "groupRef",
+    "nei.recipe": "name item meta machine bookmark", "nei.remove": "groupRef",
     "ae.host": "x y z part", "ae.setup": "x y z part priority settings",
     "ae.craft": "x y z part item meta amount",
     "task.progress": "taskId", "task.wait": "taskId revision waitMs",
@@ -104,6 +104,9 @@ async def invoke(compact, params, stamp, supplied, refs, full):
         invalid("Use only the flat fields for " + goal)
     if ("requestId" in fields and not args.get("requestId")) or ("taskId" in fields and not args.get("taskId")):
         invalid("Provide the required requestId or taskId.")
+    if goal == "nei.recipe" and "name" in args:
+        if "item" in args or "meta" in args or not isinstance(args["name"], str) or not args["name"].strip():
+            invalid("Use a localized name or an explicit item and meta, never both.")
     if goal == "task.insert":
         step = args.get("next")
         key = step.get("goal") if isinstance(step, dict) else None

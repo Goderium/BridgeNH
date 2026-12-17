@@ -261,7 +261,10 @@ public final class NeiBookmarkAdapter {
         boolean saveCount=bool(args,"saveCount",true);
         View before=view(screen,world);
         JsonObject result=null;
-        if (effects!=null) effects.addProperty("bookmarkState","unknown");
+        if (effects!=null) {
+            effects.addProperty("bookmarkState","unknown");
+            effects.remove("bookmarksWritten");
+        }
         try {
             result=NeiOverlayAdapter.bookmark(screen,index,saveCount);
         } finally {
@@ -271,6 +274,7 @@ public final class NeiBookmarkAdapter {
                 if (effects!=null) {
                     JsonArray added=diff.getAsJsonArray("newEntryIds");
                     effects.add("newEntryIds",added);
+                    effects.addProperty("bookmarksWritten",added.size()>0);
                     effects.addProperty("bookmarkState",added.size()==0?"unchanged":"added");
                 }
             }

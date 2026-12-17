@@ -100,7 +100,11 @@ final class NativeGoals {
         }
         if (goal.equals("nei.remove")) GoalTasks.id(args,"groupRef");
         if (goal.equals("ae.craft")) JsonData.integer(args,"amount",1,64);
-        if (goal.equals("ae.craft") || goal.equals("nei.recipe") || goal.equals("inventory.deliver")) {
+        if (goal.equals("nei.recipe") && args.has("name")) {
+            if (args.has("item") || args.has("meta") || JsonData.string(args,"name").trim().isEmpty()
+                    || JsonData.string(args,"name").length()>96)
+                throw new BridgeException("invalid_args","Supply one localized name or item and meta.");
+        } else if (goal.equals("ae.craft") || goal.equals("nei.recipe") || goal.equals("inventory.deliver")) {
             GoalTasks.id(args,"item");
             if (args.has("meta")) JsonData.integer(args,"meta",0,32767);
         }
@@ -181,6 +185,7 @@ final class NativeGoals {
 
     final JsonObject effects = new JsonObject();
     ChestDelivery delivery;
+    String recipeScreen;
 
     private JsonObject reconcile() {
         ChestDelivery.Frame authority = delivery == null ? null : delivery.reconcileServer();
@@ -189,6 +194,8 @@ final class NativeGoals {
                 Minecraft mc = Minecraft.getMinecraft();
                 String id = screen();
                 JsonObject state = object("screenId",id,"screenOpen",!id.isEmpty());
+                if (recipeScreen != null)
+                    state.addProperty("guiChanged",flag(effects,"guiChanged") || !id.equals(recipeScreen));
                 if (delivery == null) state.addProperty("cursorEmpty",mc.thePlayer.inventory.getItemStack()==null);
                 else delivery.reconcileClient(state,authority);
                 if (!id.isEmpty()) {

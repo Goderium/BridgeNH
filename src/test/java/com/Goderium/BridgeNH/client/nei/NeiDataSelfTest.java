@@ -21,10 +21,59 @@ public class NeiDataSelfTest {
     private static int checks;
     public static int run() {
         checks = 0;
+        names();
         verify();
         return checks;
     }
     public static void main(String[] args) { System.out.println("NEI data fixtures passed: " + run()); }
+    private static JsonObject search(String name, boolean bookmark) {
+        NeiItemSearch search = new NeiItemSearch(name);
+        for (int i=0; i<100; i++) if (search.advance()) return search.result(bookmark);
+        throw new AssertionError("Name scan did not finish");
+    }
+
+    private static void names() {
+        net.minecraft.item.Item metal = new net.minecraft.item.Item() {
+            @Override public String getItemStackDisplayName(ItemStack stack) {
+                int id=stack.getMetadata();
+                if (id==7 || id==42) {
+                    stack.setTagCompound(new NBTTagCompound()); // Simulate a mutating display hook.
+                    return "§b铁板§r";
+                }
+                if (id==40) return "Iron Plate";
+                return "变体" + id + "铁板";
+            }
+        }.setHasSubtypes(true);
+        net.minecraft.item.Item.itemRegistry.addObject(32476,"lookup_fixture:metal",metal);
+        java.util.List<ItemStack> items = new ArrayList<>();
+        codechicken.nei.ItemList.items=items;
+        codechicken.nei.ItemList.loadFinished=false;
+        check(!new NeiItemSearch("铁板").advance(),"pending catalog cannot prove absence");
+        codechicken.nei.ItemList.loadFinished=true;
+        for (int i=0;i<32;i++) items.add(new ItemStack(metal,1,i));
+        items.add(new ItemStack(metal,1,7));
+        items.add(new ItemStack(metal,1,40));
+        JsonObject hit=search(" 铁板 ",true).getAsJsonObject("resolvedItem");
+        check(hit.get("metadata").getAsInt()==7 && hit.get("registryName").getAsString().equals("lookup_fixture:metal"),"exact beats related results");
+        check(!items.get(7).hasTagCompound(),"lookup leaves NEI variants intact");
+        check(search("iRoN Plate",false).getAsJsonObject("resolvedItem").get("metadata").getAsInt()==40,"English display lookup");
+        JsonObject many=search("铁",false);
+        check(many.get("itemCount").getAsInt()==32 && many.getAsJsonArray("itemCandidates").size()==12 && !many.has("resolvedItem"),"bounded distinct candidates");
+        check(!search("Iron Pl",true).has("resolvedItem") && search("Iron Pl",false).has("resolvedItem"),"a substring alone never writes");
+        check(search("missing",false).get("itemCount").getAsInt()==0,"no match");
+        items.add(new ItemStack(metal,1,42));
+        check(!search("铁板",true).has("resolvedItem"),"two exact identities stay ambiguous");
+        items.get(33).setTagCompound(new NBTTagCompound());
+        check(!search("Iron Plate",false).has("resolvedItem"),"tagged identity cannot be reduced to metadata");
+        codechicken.nei.ItemList.items=java.util.Collections.nCopies(8193,items.get(7));
+        NeiItemSearch reload = new NeiItemSearch("铁板");
+        check(!reload.advance(),"large item lists yield before finishing");
+        codechicken.nei.ItemList.items=items;
+        expect("stale_context",reload::advance);
+        codechicken.nei.ItemList.items=null;
+        codechicken.nei.ItemList.loadFinished=false;
+    }
+
     private static void verify() {
         JsonObject args = args();
         check(!NeiDataAdapter.supports(null), "absent GUI is not NEI");

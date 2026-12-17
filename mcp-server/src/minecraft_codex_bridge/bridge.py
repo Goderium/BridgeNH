@@ -52,13 +52,18 @@ _OWNED_REPLACEMENT_STAGES = frozenset({"prepare", "before_dig", "attack_plan", "
 _REFERENCE: ContextVar[dict | None] = ContextVar("mcb_reference", default=None)
 
 
+_NEI_DISCOVERY: ContextVar[tuple | None] = ContextVar("mcb_nei_discovery", default=None)
+
+
 @contextmanager
-def reference_scope(guard):
+def reference_scope(guard, discovery=None):
+    cached = _NEI_DISCOVERY.set(discovery)
     token = _REFERENCE.set(guard)
     try:
         yield
     finally:
         _REFERENCE.reset(token)
+        _NEI_DISCOVERY.reset(cached)
 
 
 _REQUEST_CONTEXT: ContextVar[dict[str, Any] | None] = ContextVar("bridge_request_context", default=None)
@@ -586,6 +591,13 @@ class BridgeClient:
         credentials = self.configuration.read()
         scope = _CAPABILITY_SCOPE.get()
         health = self.scoped_health(operation, credentials)
+        discovery, guard = _NEI_DISCOVERY.get(), _REFERENCE.get()
+        if (discovery and guard and operation in ("nei.view", "nei.inspect", "nei.bookmarks")
+                and guard["operation"] == operation and discovery[0] == credentials
+                and guard["session"] == credentials.session_id and not in_request_context()):
+            # Only reuse discovery. Java validates this operation, world, policy,
+            # screen and release generation on the client thread before reading.
+            health = discovery[1]
         if health is None:
             health = await self.call("bridge.health", {}, expected_credentials=credentials)
             if scope is not None:

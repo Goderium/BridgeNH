@@ -5,6 +5,7 @@ import json
 from mcp import types
 
 from .audit import recovery
+from . import nei_receipts
 from ..catalog.capabilities import capability
 from ..compact_protocol import argument_hint
 
@@ -48,7 +49,7 @@ def goal_window(detail, refs):
 
 def partial_card(value):
     card = pick(value, "readback screenId screenOpen screen windowId cursorEmpty sourceIndex confirmedTaken "
-                       "clickCount serverCounts clientCounts guiOpened bookmarkState groupRef recipeIndex")
+                       "clickCount serverCounts clientCounts guiOpened guiChanged bookmarksWritten bookmarkState groupRef recipeIndex unreadable")
     if any(k in value for k in ("serverCounts", "clientCounts", "observedWindow", "sourceIndex")):
         # Older bridges reported the local cursor alone, even after a server-side pickup.
         for side in ("client", "server"):
@@ -66,6 +67,8 @@ def partial_card(value):
         card["lastClick"] = pick(value["lastClick"], "number windowId slot method expected predicted")
     if "parts" in value:
         card.update(bounded(value["parts"], "side registryName metadata", 670))
+    if "resolvedItem" in value:
+        card["resolvedItem"] = pick(value["resolvedItem"], "displayName registryName metadata")
     if "candidates" in value:
         card.update(bounded(value["candidates"], "machine name index", 520, value.get("handlerCount")))
     if "newEntryIds" in value:
@@ -87,6 +90,10 @@ def project(name, data, refs):
             kind = {"observe.at": "world_inspect", "inventory.slots": "inventory"}.get(goal, "gui")
             return {**envelope, **pick(detail, "part"), **project("mcb_" + kind, detail, refs)}
         if goal == "nei.recipe":
+            envelope.update(pick(detail, "guiChanged bookmarksWritten bookmarkState resolvedItem"))
+            if "itemCandidates" in detail:
+                return {**envelope, **pick(detail, "selectionRequired match itemCount unreadable itemCandidates"),
+                        "omitted": detail["itemCount"] - len(detail["itemCandidates"])}
             if "candidates" in detail:
                 return {**envelope, **pick(detail, "screenId handlerCount bookmarkState"),
                         **bounded(detail["candidates"], "name machine index", 475, detail.get("handlerCount"))}
@@ -200,21 +207,10 @@ def project(name, data, refs):
     if name in ("mcb_items", "mcb_item_variants") and isinstance(data.get("items"), list):
         return {**pick(data, "totalMatched nextOffset hasMore truncated registryName query"),
                 **bounded(data["items"], "registryName metadata displayName", 530)}
-    if name == "mcb_nei_view" and data.get("section") in ("handlers", "panel"):
-        if isinstance(data.get("data"), dict):
-            data = {**data, **data["data"]}
-        key = "handlers" if data["section"] == "handlers" else "entries"
-        if isinstance(data.get(key), list):
-            mini = pick(data, "section screenId total nextOffset hasMore status")
-            mini[key] = []
-            for v in data[key][:3]:
-                if isinstance(v, dict):
-                    row = pick(v, "handlerIndex handlerId handlerName name neiItemId registryName metadata displayName")
-                    if key == "handlers":
-                        row["machine"] = (v.get("handlerInfo") or {}).get("getHandlerName") or v.get("id")
-                    mini[key].append(row)
-            mini["omitted"] = len(data[key]) - len(mini[key])
-            return mini
+    if name == "mcb_nei_view" and data.get("section") in ("handlers", "panel", "recipe", "recipes"):
+        page = nei_receipts.page(data)
+        if page is not None:
+            return page
     if size(data) <= 725 and name != "mcb_nei":
         return data
     out = pick(data, "status phase resultCode complete completed submitted confirmed serverConfirmed verified "
@@ -233,17 +229,8 @@ def project(name, data, refs):
     elif name == "mcb_nei":
         recipes = data.get("recipes", [])
         if recipes:
-            gt = recipes[0].get("gregTech") or {}
             out.update(pick(data, "handler recipeCount offset"))
-            out["recipe"] = {**pick(recipes[0], "recipeIndex"), **pick(gt, "rawEUt rawDurationTicks enabled")}
-            for side in ("inputs", "outputs"):
-                entries = (gt.get("items") or {}).get(side, {}).get("entries", [])
-                entries = entries or recipes[0].get(side, [])
-                fields = "registryName metadata count" + (" displayName" if side == "outputs" else "")
-                out["recipe"][side] = [{**pick(e.get("stack") or e.get("item") or e, fields),
-                                       **pick(e, "chance alternativesTotal")} for e in entries[:3]]
-                if len(entries) > 3:
-                    out["recipe"]["truncated"] = True
+            out["recipe"] = nei_receipts.recipe(recipes[0])
     elif name == "mcb_ae":
         out["entries"] = [pick(e, "resourceId name amount craftable") for e in data.get("entries", [])[:4]]
         out["state"] = pick(data.get("state", {}), "settings owner priority")
@@ -298,6 +285,8 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
                     output["help"].update(argument_hint(key, {**args, "op": op}))
                 else:
                     output["help"].update(pick(error, "example partExample"))
+            if error.get("code") == "not_found" and name == "mcb_goal_nei_recipe":
+                output["help"]["next"] = "Check observed candidates. Use name for localized output or item + meta with a new requestId."
             if error.get("code") in ("stale_reference", "stale_screen"):
                 output["help"]["next"] = "Read the current target or mcb_gui op=window. Discard old references."
         if value.get("playerHandoff"):
@@ -344,31 +333,13 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
                     card.pop("supportedScopes", None)
                     if size(output) > 1024:
                         card.pop("screenId", None)
-                if "recipe" in card and size(output) > 1024:
-                    for side in ("inputs", "outputs"):
-                        for row in card["recipe"].get(side, []):
-                            row.pop("alternativesTotal", None)
-                            if row.get("chance") == 10000:
-                                row.pop("chance")
-                    if size(output) > 1024:
-                        card.pop("handler", None)
-                    if size(output) > 1024:
-                        # Preserve the product identity before trimming large input lists.
-                        recipe = card["recipe"]
-                        for side, keep in (("inputs", 0), ("outputs", 1)):
-                            rows = recipe.get(side, [])
-                            while len(rows) > keep and size(output) > 1024:
-                                rows.pop()
-                                recipe["truncated"] = True
-                        if size(output) > 1024 and recipe.get("outputs"):
-                            product = recipe["outputs"][0]
-                            text = product.get("displayName")
-                            if isinstance(text, str) and len(text) > 30:
-                                product["displayName"] = text[:29] + "…"
-                                recipe["truncated"] = True
+            if (ok and not output.get("auditUnavailable") and isinstance(output.get("data"), dict)
+                    and (name in ("mcb_nei", "mcb_nei_view")
+                         or name.startswith("mcb_goal_") and ("bookmarkState" in output["data"] or "recipe" in output["data"]))):
+                nei_receipts.fit(output, size)
             if size(output) > (1024 if ok else 2048) and "data" in output and not output.get("auditUnavailable"):
                 output["data"] = pick(output["data"] if isinstance(output["data"], dict) else {}, "screenOpen screenKind screenId windowId windowRef targetRef status requestId "
-                                                       "taskId revision phase serverConfirmed clientConfirmed complete submitted groupRef craftingId amount slot moved delivered clientCursor serverCursor cursorSynchronized inventorySynchronized cursorEmpty outcomeUnknown")
+                                                       "taskId revision phase serverConfirmed clientConfirmed complete submitted groupRef craftingId amount slot moved delivered clientCursor serverCursor cursorSynchronized inventorySynchronized cursorEmpty outcomeUnknown guiChanged bookmarksWritten bookmarkState detailsRequired")
             if not ok and "observed" in output and not output.get("auditUnavailable"):
                 card = output["observed"]
                 for field in ("candidates", "newEntryIds", "screen", "lastClick"):

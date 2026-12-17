@@ -8,7 +8,7 @@
 
 - `mcb_inventory` 的 `deliver` 从 `sources` 合计取出 `take` 件，将其中 `amount` 件存入 `to`，其余留在背包。限单机普通单箱和无标签物品。
 - `mcb_ae` 的 `setup` 按坐标批量应用 `settings` 和 `priority`，重开核对。当前 ME 窗口可用 `mcb_gui` 的 `set` 和 `windowRef`。终端按 `craft` 下单并取货。单个终端省略 `part`，多面歧义时从 `observe.at` 选择 `side`、`registryName` 和 `metadata`。按窗口的 `supportedScopes` 选择查询。配置或取货后检查 `screenOpen`。若窗口仍开，使用回执中的新 `windowRef`。
-- `mcb_nei` 的 `recipe` 按 `item`、`meta` 和 `machine` 筛选。省略 `machine` 可列出候选，此时不添加书签。设置 `bookmark=true` 后保留 `groupRef`，使用完毕用 `remove` 清理临时配方组。核对产物的 `displayName` 和 `metadata`，避免混淆同类材料。
+- 使用 `mcb_nei` 的 `recipe`，传入本地化产物名 `name`，或指定 `item` 和 `meta`。省略 `machine` 可获取处理器。产物和机器明确时设置 `bookmark=true`，核对 `bookmarksWritten`，保留 `groupRef` 供 `remove` 清理整组。有多个候选时按注册名和元数据选定。
 - 长任务指定 `defer=true`。返回 `running` 时用 `mcb_task` 的 `wait` 传回 `taskId` 和 `revision`。用 `insert` 追加步骤，`stop` 停止后续动作，`handoff` 交还控制权。已提交的订单需单独核对。
 
 兼容操作用 `op` 和 `args`，二级工具用 `mcb_observe` 或 `mcb_call`。先用 `mcb_help(tool="mcb_inventory")` 查看可用操作。按需用 `mcb_help(tool="mcb_inventory",op="deliver")` 读取参数提示。用 `mcb_state({"op":"receipt","receiptId":"<id>"})` 读取原回执。

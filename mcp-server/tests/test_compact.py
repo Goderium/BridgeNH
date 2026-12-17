@@ -180,8 +180,8 @@ async def compact_worker(tmp_path):
     worker.ready()
     stamp = ["fixture", "binding", 2, fingerprint(worker.contract)]
 
-    async def call(name, **args):
-        params = {"name": "mcb_" + name, "arguments": args, "compact": list(stamp)}
+    async def call(tool_key, **args):
+        params = {"name": "mcb_" + tool_key, "arguments": args, "compact": list(stamp)}
         out = await worker.dispatch("call_tool", params)
         assert json.loads(out["content"][0]["text"]) == out["structuredContent"]
         return out["structuredContent"]
@@ -752,3 +752,140 @@ async def test_recipe_display_name_and_native_candidate_total(compact_worker):
         partialObservation=dict(handlerCount=9, candidates=rows), outcomeUnknown=False)
     missing = await call("nei", op="recipe", requestId="missing", machine="unknown", **target)
     assert missing["observed"]["omitted"] + len(missing["observed"]["candidates"]) == 9
+
+
+def nei_fixture(replies, *, guarded=True):
+    h = replies["bridge.health"]
+    h.update(nativeGoalVersion=1, guardedNeiReads=guarded)
+    h["capabilities"] += ["nei.view", "nei.inspect", "nei.bookmarks", "nei.item_action", "client.background"]
+    return h
+
+
+async def test_nei_local_name_and_no_match(compact_worker):
+    _, call, _, requests, replies = compact_worker
+    nei_fixture(replies)
+    hint = await call("help", tool="nei", op="recipe")
+    assert hint["data"]["example"]["name"] and "name" in hint["data"]["fields"]
+    requests.clear()
+    for key in ("铁板", "Iron Plate"):
+        replies["goal.v1.run"] = dict(status="failed", phase="nei.recipe", taskId="lookup", code="not_found",
+            partialObservation=dict(guiChanged=True, bookmarksWritten=False, bookmarkState="not_attempted",
+                                    newEntryIds=[]), outcomeUnknown=False)
+        miss = await call("nei", op="recipe", requestId="lookup", name=key)
+        assert requests[-1]["args"]["name"] == key and not miss["error"]["outcome_unknown"]
+        assert miss["observed"]["guiChanged"] and not miss["observed"]["bookmarksWritten"]
+        assert miss["observed"]["added"] == 0 and miss["error"]["code"] == "not_found"
+        assert not miss["automaticReplayAllowed"] and size(miss) <= 2048
+    assert [r["operation"] for r in requests] == ["goal.v1.run"] * 2
+    assert not (await call("nei", op="recipe", name="Plate", meta=4, requestId="both"))["ok"]
+    assert len(requests) == 2
+    rows = [dict(displayName="材料铁板"+str(i), registryName="fixture:metal", metadata=i) for i in range(12)]
+    replies["goal.v1.run"] = dict(status="completed", taskId="choose", completedSteps=1, revision=2,
+        result=dict(goal="nei.recipe", match="substring", selectionRequired=True, guiChanged=False,
+                    bookmarksWritten=False, bookmarkState="not_attempted", itemCount=32, itemCandidates=rows))
+    response = await call("nei", op="recipe", name="铁", requestId="choose")
+    card = response["data"]
+    assert 4 <= len(card["itemCandidates"]) <= 12 and card["omitted"] + len(card["itemCandidates"]) == 32
+    assert card["itemCandidates"] == rows[:len(card["itemCandidates"])] and not card["bookmarksWritten"]
+    assert size(response) <= 1024 and card["selectionRequired"]
+
+
+@pytest.mark.parametrize("section,total", [("handlers", 43), ("panel", 32)])
+async def test_nei_compact_page_walk(compact_worker, section, total):
+    _, call, _, requests, replies = compact_worker
+    nei_fixture(replies)
+    screen, token = "s"*36, "t"*36
+    label = "handlers" if section == "handlers" else "entries"
+    if section == "handlers":
+        rows = [dict(handlerIndex=i, name="卷板机"+str(i), handlerInfo={"getHandlerName": "fixture.bender"})
+                for i in range(total)]
+    else:
+        rows = [dict(displayName="", itemIndex=i, neiItemId="nei-item:" + str(i).zfill(36),
+                     item=dict(registryName="fixture:metal", metadata=i, displayName="铁板"+str(i)))
+                for i in range(total)]
+    seen = []
+    while len(seen) < total:
+        offset = len(seen)
+        replies["nei.view"] = dict(section=section, offset=offset, nextOffset=total, hasMore=False, complete=True,
+                                  screenId=screen, contextToken=token, status="readable", total=total,
+                                  data={label: rows[offset:]})
+        result = await call("nei", op="view", args=dict(screenId=screen, section=section, offset=offset,
+                                                       contextToken=token, limit=64))
+        assert result["ok"] and size(result) <= 1024
+        page = result["data"]
+        assert page[label] and page["contextToken"] == token
+        if not offset:
+            assert len(page[label]) >= 4
+        for row in page[label]:
+            if section == "handlers":
+                assert row["machine"] == "fixture.bender"
+                seen.append(row["handlerIndex"])
+            else:
+                assert row["displayName"] and row["registryName"] == "fixture:metal"
+                seen.append(row["metadata"])
+        assert page["nextOffset"] == len(seen) and page["omitted"] == total - len(seen)
+        assert page["hasMore"] == (len(seen) < total) and page["complete"] == (len(seen) == total)
+    assert seen == list(range(total))
+    assert sum(x["operation"] == "bridge.health" for x in requests) == 1
+
+
+@pytest.mark.parametrize("section", ["recipe", "recipes"])
+async def test_nei_compact_recipe_body(compact_worker, section):
+    _, call, _, requests, replies = compact_worker
+    nei_fixture(replies)
+    slot = lambda i, title: dict(stack=dict(displayName=title, registryName="fixture:metal", metadata=i, count=1),
+                                 chance=10000)
+    items = dict(inputs=dict(entries=[slot(3,"铁锭"),slot(4,"电路")]), outputs=dict(entries=[slot(11,"铁板")]))
+    row = dict(recipeIndex=5, gregTech=dict(rawEUt=24, rawDurationTicks=56, items=items), diagram="x"*5000)
+    rows = [row] * (7 if section == "recipes" else 1)
+    replies["nei.view"] = dict(section=section, status="readable", screenId="win", contextToken="token", offset=0,
+                               total=len(rows), nextOffset=len(rows), hasMore=False, complete=True,
+                               data=dict(handlerIndex=5, recipes=rows))
+    args = dict(section=section, screenId="win", handlerIndex=5)
+    if section == "recipe":
+        args["recipeIndex"] = 5
+    result = await call("nei", op="view", args=args)
+    assert result["ok"] and size(result) <= 1024
+    page = result["data"]
+    recipe = page["recipe"] if section == "recipe" else page["recipes"][0]
+    assert recipe["rawEUt"] == 24 and recipe["rawDurationTicks"] == 56
+    assert [x["displayName"] for x in recipe["inputs"]] == ["铁锭","电路"]
+    assert recipe["outputs"][0]["displayName"] == "铁板"
+    if section == "recipes":
+        assert page["hasMore"] and page["nextOffset"] == len(page["recipes"])
+    full = await call("nei", op="view", args=args, detail="full")
+    assert full["data"]["data"]["recipes"] == rows
+
+
+async def test_nei_discovery_guards_and_no_retry(compact_worker):
+    w, call, _, requests, replies = compact_worker
+    h = nei_fixture(replies)
+    replies["nei.view"] = dict(section="handlers", data={"handlers": []})
+    args = dict(op="view", args={"screenId": "window", "section": "handlers"})
+    await call("state")
+    requests.clear()
+    for _ in range(33):
+        assert (await call("nei", **args))["ok"]
+    assert len(requests) == 33 and all(r["operation"] == "nei.view" for r in requests)
+    guard = requests[-1]["referenceGuard"]
+    assert guard == dict(session="session", epoch=4, policyRev=1, dimension=0,
+                         release=0, screenId="window", operation="nei.view")
+    assert requests[-1]["expectedEmergencyReleaseCount"] == guard["release"]
+    h["operationPolicy"] = policy(read_only=True, rev=2)
+    stale = await call("nei", **args)
+    assert stale["error"]["code"] == "stale_reference" and len(requests) == 34
+    assert w.compact.refs.current is None
+    assert (await call("nei", **args))["ok"]
+    assert [r["operation"] for r in requests[-2:]] == ["bridge.health", "nei.view"]
+    requests.clear()
+    denied = await call("nei", op="item", args={"action": "release", "screenId": "window"})
+    assert not denied["ok"] and [r["operation"] for r in requests] == ["bridge.health"]
+
+
+async def test_nei_old_bridge_discovery_unchanged(compact_worker):
+    _, call, _, requests, replies = compact_worker
+    nei_fixture(replies, guarded=False)
+    replies["nei.view"] = dict(section="handlers", data={"handlers": []})
+    for _ in range(2):
+        assert (await call("nei", op="view", args={"screenId":"window", "section":"handlers"}))["ok"]
+    assert [r["operation"] for r in requests] == ["bridge.health", "nei.view"] * 2

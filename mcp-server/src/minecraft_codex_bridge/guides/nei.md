@@ -178,6 +178,10 @@ Bookmark item/recipe/group deletion, quantity and ordering now use the operation
 
 ## Search
 
+`mcb_nei({"op":"recipe","name":"铁板","requestId":"query-1"})` matches the localized item name. Only unique, exact untagged matches can use `machine` and `bookmark=true` directly. For `selectionRequired`, choose an `itemCandidates` entry and supply its registry name and metadata as `item` and `meta` with a new request ID.
+
+Continue `view` with `contextToken` and `nextOffset`. Use `detail="full"` for `detailsRequired`. Check `guiChanged` and `bookmarksWritten` independently. Refine an unwritten `not_found` query. Reconcile uncertain writes by task and added IDs.
+
 F focuses the visible NEI global field in the source baseline, not legacy Ctrl+F. Right click clears; double left click toggles inventory match highlighting; focused Up/Down walks search history. Autofocus is configurable.
 
 When Extended patternMode=1 and spaceMode=0 apply, spaces are AND, `|` is OR, `-` excludes, quotes group phrases, `*`/`?` are wildcards and `r/.../` is explicit regex. Mod-name filtering such as `@GregTech` uses display names, not arbitrary abbreviations/mod IDs. `%` is subsets; chemical `=` support depends on an installed provider.

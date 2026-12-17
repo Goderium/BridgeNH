@@ -51,6 +51,37 @@ final class GoalTasksSelfTest {
             return object("serverConfirmed", true, "goal",a.get("goal"));
         }, work::addLast);
         GameQueue.Control guard = new GameQueue.Control();
+        NativeGoals.validate(object("goal","nei.recipe","name","铁板","machine","fixture","bookmark",true));
+        denied("invalid_args", () -> NativeGoals.validate(object("goal","nei.recipe","name","iron","meta",1)));
+        GoalTasks queries = new GoalTasks((a,job) -> {
+            boolean write = NativeGoals.flag(a,"bookmark");
+            job.readback=() -> object("guiChanged",true,"bookmarkState",write?"unknown":"not_attempted");
+            if (write) job.markWrite();
+            RecipeGoals.requireOpened(object("opened",false));
+            return object();
+        }, Runnable::run);
+        for (boolean write:new boolean[]{false,true}) {
+            JsonObject miss=queries.submit(object("owner","fixture","requestId","query-"+write,
+                "goal","nei.recipe","bookmark",write),new GameQueue.Control(),false);
+            check(is(miss,"code","not_found") && is(miss,"status",write?"unknown":"failed"));
+            check(miss.get("outcomeUnknown").getAsBoolean()==write && !miss.get("replayAllowed").getAsBoolean());
+            check(miss.getAsJsonObject("partialObservation").get("guiChanged").getAsBoolean());
+        }
+        GoalTasks chain = new GoalTasks((a,job) -> {
+            if (is(a,"goal","nei.recipe")) RecipeGoals.requireOpened(object("opened",false));
+            job.markWrite();
+            return object("serverConfirmed",true);
+        },work::addLast);
+        chain.submit(declaration("before-lookup"),new GameQueue.Control(),true);
+        JsonObject lookup=command("before-lookup","insert");
+        lookup.addProperty("requestId","after-move");
+        lookup.add("next",object("goal","nei.recipe","name","missing","machine","fixture","bookmark",true));
+        chain.control(lookup);
+        work.removeFirst().run();
+        JsonObject failed=chain.control(command("before-lookup","progress"));
+        check(is(failed,"code","not_found") && !failed.get("outcomeUnknown").getAsBoolean());
+        check(failed.get("completedSteps").getAsInt()==1 && !failed.get("replayAllowed").getAsBoolean());
+        check(failed.getAsJsonArray("steps").get(0).getAsJsonObject().get("serverConfirmed").getAsBoolean());
         JsonObject first = declaration("a");
         JsonObject accepted = jobs.submit(first,guard,true);
         check(is(accepted,"status","running") && is(accepted,"taskId","a"));

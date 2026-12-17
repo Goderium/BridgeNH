@@ -75,6 +75,7 @@ public final class BridgeCapabilities {
         for (String op : new String[]{GoalTasks.READ, GoalTasks.RUN, GoalTasks.SUBMIT, GoalTasks.CONTROL})
             capabilities.add(new JsonPrimitive(op));
         result.addProperty("nativeGoalVersion", 1);
+        result.addProperty("guardedNeiReads", true);
         result.add("capabilities", capabilities);
         result.addProperty("survivalFoodVersion", 1);
         result.addProperty("nativeWidgetGesturesVersion", 1);
