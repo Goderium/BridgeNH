@@ -118,6 +118,7 @@ class Compact:
         full = args.pop("detail", None) == "full"
         full = args.pop("debug", False) or full
         handoff = event = None
+        prior_policy = self.policy
         params["resolved"] = False
         try:
             if params["compact"] != [*stamp, self.revision]:
@@ -163,6 +164,8 @@ class Compact:
                         data = catalog(args, policy, self.revision)
                         if args.get("tool") and data["entries"] and not full:
                             entry = data["entries"][0]
+                            if "op" in args and (sample := example(core, args["op"])):
+                                data["example"] = sample
                             schema = entry.get("inputSchema", {})
                             data.update(goals.hints(self.refs), screen=self.screen)
                             if core == "mcb_ae" and self.interface is not None:
@@ -242,6 +245,8 @@ class Compact:
                     self.interface = state.get("supportedScopes")
                     self.screen = state["screenKind"]
             if name == "mcb_policy" and value.get("ok"):
+                if adapter.last_health and adapter.last_health.get("operationPolicy"):
+                    prior_policy = adapter.last_health["operationPolicy"]
                 change = self.policy_event(value["data"])
                 event = change or event
                 if change:
@@ -254,4 +259,4 @@ class Compact:
         if handoff:
             result.structuredContent["playerHandoff"] = handoff
         return present(result, name, args, self.refs, self.audit, full=full, event=event,
-                       unknown=self.uncertain(result.structuredContent))
+                       prior_policy=prior_policy, unknown=self.uncertain(result.structuredContent))

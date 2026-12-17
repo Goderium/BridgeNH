@@ -7,6 +7,8 @@ public class BookmarkStorage {
     public BookmarkGrid getActiveGrid() { return namespaces.get(activeNamespaceIndex); }
     public int getNamespaceSize() {
         if (namespaces.get(namespaces.size()-1).size()>0) namespaces.add(new BookmarkGrid());
+        else if (activeNamespaceIndex == namespaces.size()-2 && getActiveGrid().size()==0)
+            namespaces.remove(namespaces.size()-1);
         return namespaces.size();
     }
     public boolean nextNamespace() { activeNamespaceIndex = (activeNamespaceIndex+1)%getNamespaceSize(); return true; }

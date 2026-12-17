@@ -92,9 +92,38 @@ public final class NeiBookmarkSelfTest {
             result=scoped.perform(screen,world,groupRemoval);
             check(result.get("groupRemoved").getAsBoolean() && isolated.bookmarks.getGroup(7)==null && !isolated.bookmarks.saved.contains(otherGroup), "native group removal clears its metadata and entries together");
             check(otherGrid.saved.contains(otherPage), "native group removal preserves independent namespace entries");
+            verifyEmptyPageSave(screen, world);
         } finally { ItemPanels.bookmarkPanel=previous; }
         return checks;
     }
+    private static void verifyEmptyPageSave(Object screen, Object world) {
+        for (String kind : new String[] {"unrendered", "placeholder", "custom", "collapsed", "crafting", "view", "retained"}) {
+            BookmarkPanel panel = new BookmarkPanel();
+            ItemPanels.bookmarkPanel = panel;
+            NeiBookmarkAdapter adapter = new NeiBookmarkAdapter();
+            BookmarkGrid active = panel.bookmarks;
+            add(active, "INGREDIENT", "recipe");
+            add(active, "RESULT", "recipe");
+            if (!"unrendered".equals(kind)) panel.storage.getNamespaceSize();
+            BookmarkGrid tail = panel.storage.namespaces.get(panel.storage.namespaces.size()-1);
+            if ("custom".equals(kind)) tail.groups.put(7, new codechicken.nei.bookmark.BookmarkGroup());
+            if ("collapsed".equals(kind)) tail.getGroup(0).collapsed = true;
+            if ("crafting".equals(kind)) tail.setCraftingMode(0, true);
+            if ("view".equals(kind)) tail.setViewMode(0, BookmarkPanel.BookmarkViewMode.TODO_LIST);
+            if ("retained".equals(kind)) add(tail, "ITEM", null);
+            JsonObject remove = request(adapter, screen, world, "remove_recipe");
+            remove.add("entryIds", ids(entry(read(adapter, screen, world), 1)));
+            JsonObject result = adapter.perform(screen, world, remove);
+            check("completed".equals(result.get("status").getAsString()) && active.saved.isEmpty(),
+                    "the whole recipe was removed before save " + kind);
+            int expected = "unrendered".equals(kind) || "placeholder".equals(kind) ? 1 : 2;
+            check(panel.saves == 1 && panel.savedHeaders == expected, "native save header count " + kind);
+            check(panel.storage.getActiveGrid() == active && panel.storage.namespaces.size() == expected,
+                    "active page and saved pages agree " + kind);
+            if (expected == 2) check(panel.storage.namespaces.get(1) == tail, "preserve existing page " + kind);
+        }
+    }
+
     private static BookmarkItem add(BookmarkGrid grid,String type,String recipe) {
         BookmarkItem item=new BookmarkItem(); item.itemStack=new ItemStack(new Item(),1,0); item.amount=1; item.type=type; item.recipeId=recipe; grid.saved.add(item); return item;
     }

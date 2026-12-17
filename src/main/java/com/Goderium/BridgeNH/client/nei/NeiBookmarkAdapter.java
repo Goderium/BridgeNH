@@ -361,8 +361,30 @@ public final class NeiBookmarkAdapter {
             deleted.add(e.id); retention.remove(e.item);
         }
         require(deleted.size() == plan.size(), "not_completed", "Some selected bookmarks remain after native removal.");
+        if (!plan.isEmpty() && deleted.size() == v.entries.size()) normalizeEmptyNamespace(v);
         result.add("deletedEntryIds", deleted); result.addProperty("deletedCount", deleted.size()); result.addProperty("verifiedInMemory", true);
     }
+    // Rendering can create an empty page after the last recipe. The native save serializes
+    // every page, even if the next label refresh would discard that placeholder.
+    private static void normalizeEmptyNamespace(View v) {
+        List<?> pages = (List<?>) field(v.storage, STORAGE, "namespaces");
+        if (pages.size() != 2 || pages.get(0) != v.active || call(v.storage, "getActiveGrid") != v.active) return;
+        Object tail = pages.get(1);
+        if (number(call(v.active, "size")) != 0 || number(call(tail, "size")) != 0) return;
+        Map<?, ?> groups = (Map<?, ?>) field(tail, GRID, "groups");
+        Object group = groups.get(0);
+        if (groups.size() != 1 || group == null || !isDefaultGroup(tail, group)) return;
+        call(v.storage, "getNamespaceSize");
+    }
+
+    private static boolean isDefaultGroup(Object grid, Object group) {
+        String type = "codechicken.nei.bookmark.BookmarkGroup";
+        return "DEFAULT".equals(String.valueOf(field(group, type, "viewMode")))
+                && Boolean.FALSE.equals(field(group, type, "collapsed"))
+                && Boolean.FALSE.equals(call(grid, "isCraftingMode", 0))
+                && ((Set<?>) field(group, type, "collapsedRecipes")).isEmpty();
+    }
+
     private static int indexOfIdentity(Object grid, Object item) {
         List<?> stored = (List<?>) field(grid, GRID, "bookmarkItems");
         require(stored.size() <= MAX_ITEMS, "limit_exceeded", "Bookmark count changed beyond the bound.");

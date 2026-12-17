@@ -8,7 +8,7 @@
 
 - `mcb_ae_configure`：1..32 个精确宿主/部件，配置 priority 或 BLOCK / STORAGE_FILTER / ADVANCED_BLOCKING_MODE。先发送原生配置操作，再读取服务端宿主状态以确认；文本框显示值不能证明保存成功。
 - `mcb_ae_install`：提供 attachment 的精确面、hotbarSlot、expectedPart。`placement=host` 安装到交互目标宿主，`adjacent` 安装到相邻方块位置。mounted side 分别等于点击面、其反面，线缆为 6。原生路径先尝试宿主位置，再尝试相邻位置，桥接会预检目标路径；不得将短时 sneak/use 两个异步动作组合为连续操作。结果需精确部件和完整玩家库存守恒证明。
-- `mcb_ae_order`：`action=start` 提供唯一 requestId、terminal、item、amount；自动预览、启动一次、跟踪原生 craftingId、按量取货，核对服务端回执及客户端目标槽完整身份/NBT。超时用 `action=resume` 和同一 requestId/会话/世界/维度续查。缺料返回预览，背包满可腾空后续查；部分取货停止自动操作，保留实际光标状态。
+- `mcb_ae_order`：`action=start` 提供唯一 requestId、terminal、item、amount；自动预览、启动一次、跟踪原生 craftingId、按量取货，核对服务端回执及客户端目标槽完整身份/NBT。超时用 `action=resume` 和同一 requestId/会话/世界/维度续查。缺料返回预览，背包满可腾空后续查；部分取货停止自动操作，保留实际光标状态。兼容调用用 `mcb_ae` 的 `op=order`，订单字段均置于 `args`。续查沿用原订单身份，省略 terminal、item 和 amount。
 
 三个入口都要求 expectedSessionId / expectedWorld / dimension，默认 30 秒、最大 60 秒。配置和安装在首个失败处停止并保留此前成功完成的项目。订单目前限物品，1..64 且不超过物品原生一组上限，需要空闲 CPU、空光标及一个可用空背包槽；放置式终端还需空快捷栏槽位以打开界面，便携终端需手持其实际物品。省略 item.nbt 表示无 NBT。会清空终端搜索并切换至 CRAFTABLE，类型过滤需事先启用。每个进程最多保留 64 个订单，不自动淘汰或重新下单；客户端重启后不恢复原生订单回执。
 
@@ -30,7 +30,7 @@
 
 本版本的 ME 列表及样板输入输出使用 **VirtualMESlot**，不属于vanilla inventorySlots。`mcb_slot_click` 的普通container index不能替代ME显示格。AEBaseGui.mouseClicked依赖cached hoveredVirtualSlot，所以桥接仍拒绝它的通用mcb_gui_click。用下述mcb_ae/resourceId和mcb_ae_action专用适配，普通真实背包槽才用windowId/slotId。支持控件用mcb_gui_widgets的稳定widgetId和advertised actions，不得推测悬停状态或使用系统输入。
 
-GUI Ctrl/Shift/Alt/Space来自实体键或AE可重绑交互键；player.input.sneak不等于GUI修饰键，mcb_gui_key也不保证触发NEI/BogoSorter/Forge全局事件。受支持的动作使用 named API 和正常容器同步；未覆盖的组合键/第三方动作明确报告限制，不自动转系统输入。下列手势表不代表每个实体组合已由MCP实现。
+GUI Ctrl/Shift/Alt/Space来自实体键或AE可重绑交互键；player.input.sneak不等于GUI修饰键，`mcb_gui_key` 也不保证触发 NEI/BogoSorter/Forge全局事件。受支持的动作使用 named API 和正常容器同步；未覆盖的组合键/第三方动作明确报告限制，不自动转系统输入。下列手势表不代表每个实体组合已由MCP实现。
 
 安装 AE 线缆/终端部件优先用 `mcb_ae_install`，声明真实附着目标、部件及安装面，复用原生 Forge 事件链、接近和有限材料验收。`mcb_interact` 的普通右键不等价于部件安装；低层 `mcb_input` 仅在明确原生交互及新鲜射线后使用一次。意外打开 GUI 或超时先观察，不能重复 use。
 

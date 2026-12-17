@@ -76,6 +76,10 @@ DEFAULT_FIELDS = {
     "mcb_qa_command": ["submitted", "command", "args", "commandOutcome", "runId"],
     "mcb_qa_cancel": ["available", "submitted", "cancelled", "reason", "runId"],
 }
+# Keep frame identity and hook diagnostics ahead of optional text when the worker is preempted.
+RENDER_HEADER = ("frameId", "boundedFramePartial", "captureBudgetNanos", "captureDurationNanos",
+    "captureStatus", "emptyCapture", "terminalHookCalls", "privateLineHookCalls", "shadowPassSkips",
+    "terminalAncestorSkips", "emptyTextInputs", "recordingAttempts", "terminalHooksLifetime", "privateLineHooksLifetime")
 META_KEYS = frozenset({"coverage", "budget", "limits", "nonAtomic", "source", "offset", "nextOffset", "hasMore",
     "complete", "nextCursor", "stopReason", "loaded", "status", "sessionId", "worldTick", "clientTicks",
     "total", "totalMatched", "totalRegistered", "visited", "candidatesVisited", "loadedCandidates",
@@ -441,6 +445,7 @@ def _metadata(data: Any) -> tuple[dict[str, Any], dict[str, bool]]:
     priority_keys = ("partial", "truncated", "byteLimited", "captureLimited", "complete", "hasMore",
         "nextCursor", "nextOffset", "loaded", "status", "coverage", "budget", "limits")
     priority_names = frozenset(priority_keys)
+    rendered = isinstance(data, dict) and data.get("section") == "rendered"
     pending = deque([(data, "", 0)])
     payloads = deque()
 
@@ -494,7 +499,12 @@ def _metadata(data: Any) -> tuple[dict[str, Any], dict[str, bool]]:
                 continue
             if isinstance(value, dict):
                 # Direct bounded lookups read explicit coverage before bulk payloads.
-                for key in priority_keys:
+                keys = priority_keys
+                if rendered and path == "":
+                    keys = ("contextToken", "data", *priority_keys)
+                elif rendered and path == "data":
+                    keys = (*priority_keys, *RENDER_HEADER)
+                for key in keys:
                     if key in value:
                         if not consume():
                             return metadata, summary
@@ -502,25 +512,26 @@ def _metadata(data: Any) -> tuple[dict[str, Any], dict[str, bool]]:
                         child_path = path + "." + key if path else key
                         if retain(key, child, child_path):
                             pending.append((child, child_path, depth + 1))
-                payloads.append((iter(value.items()), path, depth, True))
+                visited = priority_names if keys is priority_keys else frozenset(keys)
+                payloads.append((iter(value.items()), path, depth, visited))
             elif isinstance(value, list):
-                payloads.append((iter(enumerate(value)), path, depth, False))
+                payloads.append((iter(enumerate(value)), path, depth, None))
             continue
-        iterator, path, depth, mapping = payloads.popleft()
+        iterator, path, depth, skip_keys = payloads.popleft()
         try:
             key, child = next(iterator)
         except StopIteration:
             continue
         # Advance one entry at a time so a large list cannot starve sibling metadata.
-        payloads.append((iterator, path, depth, mapping))
-        if mapping and key in priority_names:
+        payloads.append((iterator, path, depth, skip_keys))
+        if skip_keys is not None and key in skip_keys:
             continue
         if not consume():
             return metadata, summary
-        child_path = path + "." + str(key) if path or not mapping else str(key)
-        if (retain(key, child, child_path) if mapping else isinstance(child, (dict, list))):
+        child_path = path + "." + str(key) if path or skip_keys is None else str(key)
+        if (retain(key, child, child_path) if skip_keys is not None else isinstance(child, (dict, list))):
             pending.append((child, child_path, depth + 1))
-        elif not mapping and depth >= 32:
+        elif skip_keys is None and depth >= 32:
             omitted_coverage()
     return metadata, summary
 

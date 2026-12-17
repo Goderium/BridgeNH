@@ -6,7 +6,12 @@ public class BookmarkPanel extends PanelWidget {
     public int saves;
     public boolean editing;
     public boolean inEditingState() { return editing; }
-    public void save() { saves++; }
+    public int savedHeaders;
+    public void save() {
+        saves++;
+        // Native save writes one header for every namespace, including empty ones.
+        savedHeaders = storage.namespaces.size();
+    }
     public void update() { bookmarks = storage.getActiveGrid(); }
     public boolean addItem(net.minecraft.item.ItemStack stack, Object recipe, int group) {
         for (codechicken.nei.bookmark.BookmarkItem old : bookmarks.saved)

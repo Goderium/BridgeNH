@@ -12,9 +12,13 @@
 
 原生目标的参数与 `op` 同级。兼容动作通过 `args` 携带原参数。二级调用通过 `mcb_observe`（限只读）或 `mcb_call` 传入 `tool` 和 `args`。前端随请求传递对话、绑定代次与目录指纹。管理工具和钩子直接调用。旧式 `mcb_sequence.call` 仅在 `legacy` 中使用。
 
+`mcb_nei` 的 `op=bookmarks` 需要当前界面的 `args.screenId`。`mcb_ae` 的 `op=order` 使用 `args.action=start` 时提供已观察的终端、物品、数量和新请求 ID。使用 `args.action=resume` 时沿用原 ID、会话、世界和维度，省略前三项启动字段。参数提示保留此嵌套层级，示例占位值不计入恢复标识。
+
 `targetRef`、`windowRef` 和 `stackRef` 与 `args` 同级。引用限于当前绑定、会话、世界、维度、策略修订及交还控制权代次，最长 90 秒，单个 worker 保存最近 512 项。仅对具备完整身份的无标签物品栈签发物品引用。`bridge.health.referenceEpoch` 跟踪客户端世界对象变化。客户端在原有 `/v1/call` 队列内检查可选 `referenceGuard` 的上下文与目标。收到 `stale_reference` 时重新观察。
 
 `detail="full"` 或 `debug=true` 请求完整业务结果。`mcb_state(op="receipt",receiptId=...)` 读取同对话和客户端留存的详情。过大的记录可能仅保留摘要、恢复标识及哈希。普通日志和知识提炼异步执行。错误、部分完成、未知效果与订单记录在返回前写入本地。`auditUnavailable` 表示留存失败。`playerHandoff` 和 `policyChange` 随发现变化的调用返回。效果未知时按原标识核对，禁止自动重放。
+
+当前作用域的 `mcb_policy` 设置或重载成功、或查询时观察到策略变化后，紧凑回执提供 `data.discovery`。可选的 `added` 与 `changed` 分别列举新增可见工具和参数限制变化的工具，否则可用 `visible` 提示当前工具。`more` 指向过滤后的目录。提示复用已观察的策略，不增加 RPC，也不授予执行权限。
 
 ### 原生目标 v1
 
@@ -31,6 +35,8 @@
 `nei.recipe` 接受本地化产物名 `name`，或注册名 `item` 与可选的 `meta`。优先精确匹配，其次按不区分大小写的子串匹配。唯一匹配的无标签物品可打开配方。仅精确名称或明确的物品身份可添加书签。出现 `selectionRequired` 时核对 `itemCandidates`、`itemCount` 和 `omitted`。带标签的候选需改用保留 NBT 的物品栈来源。省略 `machine` 可获取有限数量的处理器候选，也可指定唯一的处理器名称、ID 或 GT 配方池键。客户端读取匹配页面的首条配方。`bookmark=true` 时先核实处理器实例、原始配方索引和可见控件，再返回临时配方组的 `groupRef`，供 `nei.remove` 整组清理。
 
 `guiChanged` 表示界面变化，`bookmarksWritten` 表示书签写入。派发书签操作前若未找到物品、配方或处理器，返回 `not_found` 并明确未写入。写入结果不确定时按原任务核对 `bookmarkState` 和 `newEntryIds`。紧凑 NEI 视图分页保留 `contextToken`，`nextOffset` 只推进实际返回的行数，`omitted` 表示本页裁剪行数。单项超过紧凑预算时使用 `detail="full"`。
+
+删除最后一批条目后，客户端在原生保存前调用 NEI 整理重复空页。仅在当前空页后为未配置的空白占位页时执行，保留现有条目、自定义分组和页面设置。`nativeSaveRequested` 表示已请求 NEI 保存，磁盘写入结果需另行核对。
 
 在集成服的创造模式中，服务端核对目标方块及背包未变。继续操作前检查 `serverConfirmed`。界面或策略变化后重新获取窗口和物品引用。计时按四种 `goal.v1.*` 操作分别统计。
 
@@ -82,7 +88,7 @@ Forge 握手通过 `spatialObservationVersion=1` 声明支持 `world.spatial`，
 
 `mcb_action_recovery` 是 worker 本地恢复接口，不是新的 HTTP 修改操作。`list` 离线读取保留的动作 ID；`inspect` 和 `reconcile` 复用已有的受保护 `baubles.inspect`、`world.inspect_many` 读取。核对要求当前会话、原始准确存档目录参数及维度、重复一致的客户端/服务器完整 NBT 背包与方块证据，以及明确确认。回执只解除所选创造模式放置的重放保护，历史结果仍为未知，新放置必须另行请求，其他未知动作继续受保护。详见[适用范围和流程](mcp-server/src/minecraft_codex_bridge/guides/maintenance_zh.md#核对已有回执的创造模式放置)。
 
-观察、序列、条件等待、接近、建造、配方及 AE 等组合复用既有原语、锁、当前身份和统一期限。详细字段、白名单和具体上限保留在英文协议和当前工具 schema。组合不意味着跨 tick 原子快照，也不意味着后续动作失败时能撤回先前效果。
+观察、序列、条件等待、接近、建造、配方及 AE 等组合复用既有原语、锁、当前身份和统一期限。详细字段、白名单和具体上限保留在英文协议和当前工具 schema。组合不意味着跨 tick 原子快照，也不意味着后续动作失败时能撤回先前效果。`mcb_operation_check` 组合机器、AE 或 NEI 的只读检查。`mcb_wait_for` 只重复允许的读取。`mcb_machine_watch` 用于观察变化，`mcb_machine_work` 是受策略限制的控制操作。
 
 动作可包含 `after:{id,tool,args?,bind?,condition?,timeout_ms?,interval_ms?,fields?,omitEmptySlots?}`：未指定 condition 时读一次，指定时只重复读取并等待条件成立，自动关联父动作的验收。后续步骤可引用该 id。展开后的步骤统一预校验，并计入 32 步上限；等待期间不重发动作。 在支持原生容器同步的开发连接中，`after.tool=mcb_gui` 与 `after.args.waitFor` 组合后只发出一次原生等待。需等待的条件写在 `waitFor.conditions`。外层 `after.condition` 可选，仅对同步结果核验一次。超时、条件不符或回执不完整时停止后续步骤。
 
@@ -116,13 +122,13 @@ MUI2 的控件概览和坐标提示查询跳过已禁用或失效父控件的子
 
 以 `localSelectionMatched=true` 确认菜单目标。单项提供 `after` 和包含回调次数及前后菜单状态的 `nativeSelection`；批量提供各项回执及最终 `afterState`，必须与所有请求值一致。这些是尚未创建世界的本地菜单设置，不是存档创建、配置持久化或服务器确认。
 
-GUI 读取只覆盖支持的公开按钮/槽位/控件，先检查 coverage。真实 ItemStack 提示优先于无 NBT 模板；高级提示不模拟实体修饰键，逻辑悬停不移动系统鼠标。每次界面/控件变化后重新取得身份。菜单/设置保存沿用原生完成路径，必要时重新打开验收。
+GUI 读取只覆盖支持的公开按钮/槽位/控件，先检查 coverage。真实 ItemStack 提示优先于无 NBT 模板；高级提示不模拟实体修饰键，逻辑悬停不移动系统鼠标。每次界面/控件变化后重新取得身份。菜单/设置保存沿用原生完成路径，必要时重新打开验收。使用 `mcb_gui_widgets` 核对可见控件，`mcb_gui_widget_action` 调用受支持的原生操作，`mcb_gui_key` 处理界面按键。可用 `mcb_gui(waitFor={})` 等待初始同步。`mcb_capture` 的视觉证据不能替代槽位读回。
 
 NEI 读取当前 handler/原始配方引用及实际 PositionedStack，分页是当前可见引用而非全局配方图。配方原始消耗、概率、条件和显示超频分别记录；截断前尚未访问的输出不能视为空。语义查询、整方收藏、overlay 和面板操作必须使用各自支持参数；整方 bookmark 不等于物品级收藏。
 
 `nei.bookmarks` 只读当前书签页、分组、可见行、精确条目及保留状态；`nei.bookmark_action` 在匹配 `screenId/contextToken` 后调用 NEI 原生方法，完成增删、分组、排序、调量、页面选择及跨页任务清理。配方书签按同组、同一命名空间中的整份配方删除，包含输入、输出和关联物品，不扩展到其他位置的独立收藏。观察上限为 64 页/4096 项，单页最多返回 128 项，单次删除最多 512 项。以 `taskId` 与 temporary/permanent/future 记录临时、永久和待用归属；自动清理保护未登记或保留项及其关联配方。明确不再需要保留项后，显式删除使用 `releaseRetained=true`。客户端/世界/原生对象重载后丢失归属的条目保持未知并保留。只请求原生保存，不以内存回读代替磁盘持久化验收；部分失败先核对，不重放。具体参数见[原生书签管理](mcp-server/src/minecraft_codex_bridge/guides/nei_zh.md#原生书签管理)。
 
-AE 真实物品槽、网络 resourceId、VirtualMESlot 和幽灵样板各自独立。数量保持十进制 long 字符串，动作解析保留完整实际 NBT。取存、样板编辑、预览、启动、CPU 管理和远端接口操作使用正常容器/网络路径；提交后等待同步再读。订单续查沿用同一身份；服务端已交付但客户端未同步时只等待，不再次取货。CPU 取消不证明接口缓存和机器已经清空。
+AE 真实物品槽、网络 resourceId、VirtualMESlot 和幽灵样板各自独立。数量保持十进制 long 字符串，动作解析保留完整实际 NBT。取存、样板编辑、预览、启动、CPU 管理和远端接口操作使用正常容器/网络路径；提交后等待同步再读。订单续查沿用同一身份；服务端已交付但客户端未同步时只等待，不再次取货。CPU 取消不证明接口缓存和机器已经清空。兼容工具 `mcb_ae_configure`、`mcb_ae_install` 和 `mcb_ae_order` 分别处理配置、部件安装与可续查订单。
 
 完整使用说明见[NEI](mcp-server/src/minecraft_codex_bridge/guides/nei_zh.md)、[AE](mcp-server/src/minecraft_codex_bridge/guides/ae_zh.md)及[通用操作](mcp-server/src/minecraft_codex_bridge/guides/operations_zh.md)。
 
@@ -134,7 +140,7 @@ AE 真实物品槽、网络 resourceId、VirtualMESlot 和幽灵样板各自独�
 
 ## 世界、结构、移动及开发操作
 
-扫描只读已加载范围，返回有界页及真实访问覆盖，未加载/未访问不等于空气。游标会过期和消费，空页可能仍有进展；续页使用实际返回值，不自行按条数推算。缓存不代替实时库存、碰撞或最终验收，也不加载新区块。
+扫描只读已加载范围，返回有界页及真实访问覆盖，未加载/未访问不等于空气。游标会过期和消费，空页可能仍有进展；续页使用实际返回值，不自行按条数推算。缓存不代替实时库存、碰撞或最终验收，也不加载新区块。`mcb_scan_config` 管理会话扫描默认值，`mcb_world_scan` 按页返回结果。
 
 结构规划只使用公开接口。缺少控制器偏移时只能返回 piece-origin 几何，不提供猜测世界坐标。piece/variant/alignment、分页、元素候选和实际 observed 各有边界；候选不等于完整接受规则，规划不等于结构成立。布局需要覆盖整体体积、地板、空气、附属设备和访问空间。
 
@@ -156,9 +162,9 @@ AE 真实物品槽、网络 resourceId、VirtualMESlot 和幽灵样板各自独�
 
 该模式只控制游戏窗口；Prism 启动前的对话框仍可能取得键盘焦点。窗口未置顶不能证明输入没有中断。启动器侧边界见[原生控制缺口](docs/NATIVE_CONTROL_GAPS_zh.md)。
 
-启动、进程诊断、加载、连接、保存退出、关闭和原生窗口控制具有不同的完成证据。Java 进程存在不代表桥接或世界就绪，启动未知时只续查同一客户端，不自动再次启动。生命周期使用明确目标和当前会话/世界；不能作用于其他聊天的客户端。
+启动、进程诊断、加载、连接、保存退出、关闭和原生窗口控制具有不同的完成证据。Java 进程存在不代表桥接或世界就绪，启动未知时只续查同一客户端，不自动再次启动。生命周期使用明确目标和当前会话/世界；不能作用于其他聊天的客户端。用 `mcb_launch(action=status)` 续查启动状态，`mcb_health` 核对绑定和会话，`mcb_logs` 读取客户端日志。`mcb_worlds` 列出存档，`mcb_load_world` 使用实际文件夹名加载。`mcb_leave_world` 保存退出至主菜单，`mcb_exit` 关闭客户端。
 
-控制动作按需建立物理鼠标保护及失焦运行，失败则不执行原动作；只读操作不自动接管。手动恢复鼠标后，下一次控制仍可能接管，交还人工前先停止控制任务。直接 HTTP 生命周期调用方须满足对应保护，MCP 可复用既有预处理。原生生命周期和窗口接口不需要 Computer Use；其他未覆盖界面必须如实记录缺口。
+控制动作按需建立物理鼠标保护及失焦运行，失败则不执行原动作；只读操作不自动接管。手动恢复鼠标后，下一次控制仍可能接管，交还人工前先停止控制任务。直接 HTTP 生命周期调用方须满足对应保护，MCP 可复用既有预处理。原生生命周期和窗口接口不需要 Computer Use；其他未覆盖界面必须如实记录缺口。`mcb_background` 管理联合接管，`mcb_mouse` 与 `mcb_unfocused` 分别控制鼠标保护和失焦暂停。
 
 ## 实例运行日志
 
@@ -180,7 +186,7 @@ Adapter 在固定客户端的 `.minecraft/agent-runtime-logs/normal/` 自动记�
 
 ## 操作知识
 
-共享经验层独立于外部知识库。health 和相关结果可带最多两条适用的 operatingLessons 及内置说明，不新增强制查询、截图或自动脚本。确定性归纳只读取有界相关历史，重复信号不证明因果或修复，GUI/到达验收不能升级成生产验收。
+共享经验层独立于外部知识库。health 和相关结果可带最多两条适用的 operatingLessons 及内置说明，不新增强制查询、截图或自动脚本。确定性归纳只读取有界相关历史，重复信号不证明因果或修复，GUI/到达验收不能升级成生产验收。`mcb_knowledge` 管理本地操作经验。
 
 lessons/query 检索；learn 记录有证据的 procedure/recovery/pitfall；review 核对适用范围；retire 停止推荐但保留记录；精确 forget 可删除记录并使依赖证据失效。evidenceIds 必须真实存在、同工具/当前绑定且未过期，不能复制示例编号。已过期、反例或退役状态需明确，不自动推荐。
 
@@ -188,6 +194,6 @@ Agent 撰写的经验保持 agent_reported/interpretationVerified=false，不因
 
 ## 被动录制与反馈
 
-被动录制记录支持的玩家/界面/移动/槽位/方块或部件变化，不接管、不回放，也不默认保存截图。summary/list/events 读取固定客户端的历史，live 查看当前状态。检查事件序号缺口、载荷省略、半行和截断；重复观察不等于动作次数，缺少停止标记不等于正常结束。
+被动录制记录支持的玩家/界面/移动/槽位/方块或部件变化，不接管、不回放，也不默认保存截图。summary/list/events 读取固定客户端的历史，live 查看当前状态。检查事件序号缺口、载荷省略、半行和截断；重复观察不等于动作次数，缺少停止标记不等于正常结束。`mcb_recording` 查询当前客户端保留的录制记录。
 
 无法通过原生接口完成必要读取或动作时，记录期望、实际、复现、覆盖、部分效果、恢复和原生验收条件。Computer Use、外部输入或人工补做不能作为原生通过，详见[能力缺口登记](docs/NATIVE_CONTROL_GAPS_zh.md)。

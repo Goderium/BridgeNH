@@ -92,6 +92,35 @@ def limits(spec, policy):
     return constraint
 
 
+def policy_discovery(current, previous=None):
+    """Small selection from the same operation filters as the secondary catalog."""
+    from ..tools import TOOL_BY_NAME
+    hints = {"more": 'mcb_help(topic="tools")'}
+    if not current.get("available", True) or (current.get("selected") or {}).get("mode") not in LEVELS:
+        return hints
+    visible, added, changed = [], [], []
+    for key in ("supply_items", "copy_block", "machine_work", "machine_inspect", "place_block",
+                "ae_order", "nei_item_action", "teleport", "qa_run", "nei_bookmarks"):
+        spec = TOOL_BY_NAME["mcb_" + key]
+        rule = limits(spec, current)
+        if rule is None:
+            continue
+        visible.append(spec.name)
+        if previous is not None:
+            before = limits(spec, previous)
+            if before is None:
+                added.append(spec.name)
+            elif before != rule:
+                changed.append(spec.name)
+    if added:
+        hints["added"] = added
+    if changed:
+        hints["changed"] = changed
+    if not added and not changed:
+        hints["visible"] = visible[:5]
+    return hints
+
+
 def require_allowed(spec, args, health):
     """Validate the same parameter limits during the operation's first discovery."""
     import jsonschema

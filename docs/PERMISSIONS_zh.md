@@ -60,6 +60,8 @@ BridgeNH 有两套独立设置：**玩家权限组**决定谁能向 Agent 发消
 
 创造供给依照创造或完全支配策略及实际游戏权限执行。便携方块复制和原生替换自有方块还要求角色实际处于创造模式。直接改机器、任意游戏指令与 QA 执行各自遵守策略上限。可在 `creative` 或 `debug` 组查找相关工具。目录分组用于发现工具，执行权限以 `mcb_policy` 为准。
 
+紧凑模式的 `mcb_policy` 回执仅提示当前作用域的部分工具。`added` 列出新增可见工具，`changed` 表示参数限制发生变化，未列出上述两项时可通过 `visible` 查看示例。用 `mcb_help(topic="tools")` 查询完整的策略过滤目录。实际执行仍须满足角色、游戏权限与客户端状态要求。
+
 服务端日志、运行诊断及模组清单读取采用增强观察权限范围：`survival_efficient`、`creative` 或 `full`，并要求实际服务端 OP 2 级权限。这些只读操作在 `readOnly=true` 时仍可用。范围及限制见[服务端观察](../mcp-server/src/minecraft_codex_bridge/guides/operations_zh.md#服务端日志与运行信息)。
 
 策略保存在**客户端**的 `config/codexbridge/policies.json`，按单人存档或服务器地址分别记住选择。新作用域采用默认值：`survival`、`path`、`readOnly=false`、`terrainChanges=false`、`qa=auto`。这与服务器玩家权限配置是两份不同文件。

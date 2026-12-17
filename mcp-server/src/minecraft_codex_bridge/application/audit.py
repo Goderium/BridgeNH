@@ -32,6 +32,7 @@ def recovery(value):
     """Retain identifiers and uncertainty even if these occur inside a batch."""
     found = {}
     value_failed = isinstance(value, dict) and value.get("ok") is False
+    error = value.get("error") if isinstance(value, dict) else None
     pending = [value]
     while pending:
         item = pending.pop()
@@ -49,6 +50,9 @@ def recovery(value):
                 found["partial"] = True
             if key in IDENTITY and isinstance(child, (str, int, list)):
                 found.setdefault(key, child)
+            # Argument templates contain placeholders, never submitted order identities.
+            if item is error and key in ("example", "partExample"):
+                continue
             if isinstance(child, (dict, list)) and key not in ("localKnowledge", "mcpTiming", "agentRunLog"):
                 pending.append(child)
     return found

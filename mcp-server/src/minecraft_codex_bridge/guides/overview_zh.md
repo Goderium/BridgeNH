@@ -27,7 +27,7 @@ NEI 临时工作验收后自动清理临时假物品和仅供本次使用的收�
 
 ## 对话绑定、玩家组与操作策略
 
-工具目录可用 `mcb_help(topic="tools", group="shared_efficient")` 查询共享批量和同步工具。其他分组为 `survival`、`creative`、`debug` 与 `shared`。当前执行权限查 `mcb_policy`。
+绑定前用 `mcb_clients` 列出实例，由 `mcb_connection` 绑定当前对话。工具目录可用 `mcb_help(topic="tools", group="shared_efficient")` 查询共享批量和同步工具。其他分组为 `survival`、`creative`、`debug` 与 `shared`。当前执行权限查 `mcb_policy`。
 
 每个对话先查询绑定状态，再分别指定 `prismRoot` 和 `instanceName`，用实际对话 ID、当前绑定代数和新请求 ID 明确绑定。配置 profile 只是清单，不是默认绑定；不借用其他对话身份、不猜测客户端。兼容 worker 重载保留绑定，完整前端重连后重新绑定。
 
@@ -52,7 +52,7 @@ NEI 临时工作验收后自动清理临时假物品和仅供本次使用的收�
 首次发现/搭建/模型规划时间与已准备好的单次 MCP 执行时间分别测量。10 秒执行预算不约束模型思考和工具调度时间，取消清理还可能额外需要最多 2 秒。失败返回 completed/failed/not_executed 和 dispatchedActions/acknowledgedActions/outcomeUnknown，不回滚。未声明清理时后续步骤包括停机步骤都不会自动执行；先读当前世界/GUI/库存再单独恢复，不得在未确认结果的情况下重放。既有脚本测试能力保留，日常客户端操作不要求写脚本。
 
 1. 先读取 `mcb_snapshot`，`mcb_gui`，`mcb_inventory`，确认当前世界，GUI 身份，鼠标目标，实际物品和可用控件。用 `mcb_gui_tooltip` 查询当前 screenId 下的真实槽位或坐标提示，优先使用实际 ItemStack 的 `getTooltip`。检查 widgets/coverage，不把缺失字段解释为空状态。客户端数据不足时才查本地对应版本源码；只有确有必要或用户许可时使用截图。菜单，配方页，NEI 面板，玩家背包和 AE2 终端的相同按键可能有不同作用。
-2. 读取对应指南，优先按语义选择 `mcb_nei_open` / `mcb_nei_navigate`，`mcb_ae_action` 或 `mcb_gui_widget_action`。通过 `mcb_bindings` 查当前注册的实际绑定；文中的实体快捷键和悬停条件主要用于人工操作，不把它们当作后台接口前置条件。
+2. 读取对应指南，优先按语义选择 `mcb_nei_open` / `mcb_nei_navigate`，`mcb_ae_action` 或 `mcb_gui_widget_action`。通过 `mcb_bindings` 查当前注册的实际绑定；文中的实体快捷键和悬停条件主要用于人工操作，不把它们当作后台接口前置条件。安装 AE 部件优先使用 `mcb_ae_install`。
 3. 简单真实容器槽位使用 `mcb_slot_click`，先读取当前 windowId 和实际 `slots[].slot`。inventoryIndex 是底层库存索引，不是容器槽号；不用普通箱子的排列或固定偏移推算 GT/MUI2 的玩家槽位。先匹配真实 registryName/metadata/NBT/count，再使用该条目的 slot。如按数组下标绑定 `slots.N.slot`，请求 `omitEmptySlots:false` 并使用完整观察的数组下标，不将过滤后的数组位置当作原始位置。AE 网络资源用 `mcb_ae` 返回的 resourceId，支持的控件用 `mcb_gui_widgets` 的稳定 widgetId；这些身份不能相互当作普通槽号。只使用当前界面公开的 named actions 和有效范围。
 4. `mcb_gui_key` 只提供固定导航键和有限文本，不等同于实体 R/U/A 或 Shift/Ctrl/Alt。专用语义接口通过游戏 API / 正常容器同步运行，不抢占系统键鼠。未覆盖的控件明确报告限制，不自动转为 OS input。
 5. 操作后重新读 GUI/tooltip；涉及库存或机器时同时读取库存/服务端机器状态。只有结构化数据无法验证渲染/布局或用户许可时再截图。NEI 的配方填充与 AE2 的取物，存物，编码和合成都会改变状态；在用户授权的世界及测试范围内执行，保存原状并尽可能恢复。

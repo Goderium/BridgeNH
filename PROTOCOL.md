@@ -15,9 +15,13 @@ fields, schemas and actual calls remain defined by this English reference and co
 
 Place native goal fields beside `op`. Compatibility operations use canonical arguments in `args`. For a secondary call supply `tool` and `args` to `mcb_observe` (read-only) or `mcb_call`. The frontend supplies conversation, binding generation and catalog guards. Invoke management and hooks directly. The `mcb_sequence.call` compatibility envelope is exclusive to `legacy`.
 
+For `mcb_nei` with `op=bookmarks`, supply `args.screenId` from the current screen. `mcb_ae` with `op=order` uses `args.action=start` with the observed terminal, item, amount and a new request ID. With `args.action=resume` retain the original ID, session, world and dimension and omit the three start-only fields. Argument hints preserve this nesting. Values in examples are placeholders and are excluded from recovery identities.
+
 Pass `targetRef`, `windowRef` and `stackRef` alongside `args`. References expire after 90 seconds or eviction from the worker's 512-entry cache. They bind the conversation, session, world, dimension, policy revision and manual release generation. Stack references require complete identity and no item tag. `bridge.health.referenceEpoch` tracks changes of client world object. The client checks the optional `referenceGuard` context and target on the existing `/v1/call` queue. Observe again after `stale_reference`.
 
 Request the complete operation result with `detail="full"` or `debug=true`. Retrieve a retained record for this conversation and client with `mcb_state(op="receipt",receiptId=...)`. Oversized records can retain only a summary, recovery identifiers and hashes. Ordinary logging and knowledge extraction run asynchronously. Bound worker errors, partial results, unknown effects and order identities are written locally before return. `auditUnavailable` indicates storage failure. `playerHandoff` and `policyChange` appear on the call that observes the change. Reconcile an uncertain effect by its original identity before any further action.
+
+On a successful current-scope `mcb_policy` set, reload or observed change, the compact receipt includes `data.discovery`. Optional `added` and `changed` name newly visible tools and tools with revised constraints. Otherwise `visible` can suggest current tools. `more` points to filtered discovery. Hints reuse the observed policy without an extra RPC. They never authorize execution.
 
 ### Native goals v1
 
@@ -34,6 +38,8 @@ Use `x/y/z` or a block `targetRef`. `move.arrive` takes feet coordinates. `inter
 `nei.recipe` accepts a localized output `name` or a registry `item` with optional `meta`. Exact names precede case-insensitive substring matches. A unique untagged match can open recipes. Only an exact name or explicit identity can add a bookmark. On `selectionRequired`, inspect `itemCandidates`, `itemCount` and `omitted`. Tagged candidates need a stack source that retains NBT. Omit `machine` for bounded handler candidates or select a unique handler name, ID or GT map key. The client reads the first displayed recipe. With `bookmark=true`, it verifies the handler instance, original recipe index and visible control before returning the temporary `groupRef` for `nei.remove`.
 
 `guiChanged` tracks navigation separately from `bookmarksWritten`. A missing item, recipe or handler before bookmark dispatch returns `not_found` with a known non-write. On an uncertain write, check `bookmarkState` and `newEntryIds` against the original task. Compact NEI view pages preserve `contextToken` and advance `nextOffset` only over delivered rows. `omitted` counts rows removed from the current page. Use `detail="full"` if an individual entry exceeds the compact budget.
+
+After removing the final entries, the client asks NEI to normalize a redundant blank trailing namespace before the native save. Only an unconfigured placeholder after the active empty page qualifies. Existing items, custom groups and page settings are preserved. `nativeSaveRequested` records the call to NEI. It does not certify a disk write.
 
 Integrated creative placement verifies the placed target and unchanged inventory on the server. Check `serverConfirmed` before continuing. Refresh window and stack references after a screen or policy change. Timing distinguishes all four `goal.v1.*` operations.
 

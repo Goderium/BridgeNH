@@ -10,7 +10,7 @@ The [startup instructions](#reusable-startup-instructions) are the portable rule
 
 Reuse the selected project and shared knowledge base, or a suitable `bridgenh-workspace/` directory. Keep records outside game saves, mod directories, Python runtimes and disposable installer folders. Create only missing records; ask for a location only if context cannot establish one. Read and merge existing `AGENTS.md` rules; load the file explicitly if the host does not.
 
-For missing installation information, use `install.ps1 -Inspect -NonInteractive` and its `questions`; reuse valid configuration. Source configuration is `.mcb.local.json`; installed configuration defaults to `%APPDATA%/MinecraftCodexBridge/config.json`. An explicit configuration path takes precedence.
+For missing installation information, use `install.ps1 -Inspect -NonInteractive` and its `questions`; reuse valid configuration. Source configuration is `.mcb.local.json`; installed configuration defaults to `%APPDATA%/MinecraftCodexBridge/config.json`. An explicit configuration path takes precedence. List instances under the chosen root with `mcb_clients` and bind the selected instance to this chat through `mcb_connection`.
 
 For explicit per-chat binding, follow [overview](overview.md#binding-permissions-and-policy); installation profiles are not defaults.
 

@@ -889,3 +889,51 @@ async def test_nei_old_bridge_discovery_unchanged(compact_worker):
     for _ in range(2):
         assert (await call("nei", op="view", args={"screenId":"window", "section":"handlers"}))["ok"]
     assert [r["operation"] for r in requests] == ["bridge.health", "nei.view"] * 2
+
+
+@pytest.mark.parametrize("tool,op,action", [
+    ("nei", "bookmarks", None), ("ae", "order", None), ("ae", "order", "resume"),
+])
+async def test_nested_examples_match_requested_operation(compact_worker, tool, op, action):
+    worker, call, stamp, requests, replies = compact_worker
+    target = "mcb_" + ROUTES[tool][op]
+    invalid = {"action": action} if action else {}
+    for public, selector in ((tool, {"op": op}), ("call", {"tool": target})):
+        result = await call(public, **selector, args=invalid)
+        assert not result["ok"] and size(result) <= 2048
+        assert not result["recovery"]
+        sample = result["help"]["example"]
+        assert sample == {**selector, "args": sample["args"]}
+        jsonschema.validate(sample["args"], TOOL_BY_NAME[target].schema)
+        if tool == "ae":
+            assert sample["args"]["action"] == (action or "start")
+            if action == "resume":
+                assert sample["args"]["requestId"] == "<original-id>"
+    assert not requests
+    hint = await call("help", tool="mcb_" + tool, op=op)
+    assert hint["data"]["example"]["op"] == op
+    jsonschema.validate(hint["data"]["example"]["args"], TOOL_BY_NAME[target].schema)
+
+
+async def test_policy_switch_discovers_without_probing(compact_worker):
+    worker, call, stamp, requests, replies = compact_worker
+    h = replies["bridge.health"]
+    h["capabilities"].append("bridge.policy")
+    for i, (mode, ro) in enumerate([("creative", False), ("full", False), ("full", True),
+                                    ("survival", False), ("survival_efficient", False)], 2):
+        current = dict(policy(mode, ro, i), available=True, scopeLabel="world")
+        replies["bridge.policy"] = current
+        requests.clear()
+        result = await call("policy", action="set", mode=mode, readOnly=ro)
+        assert result["ok"] and size(result) <= 1024, result
+        assert [r["operation"] for r in requests] == ["bridge.health", "bridge.policy"]
+        hints = result["data"]["discovery"]
+        for field in ("added", "visible", "changed"):
+            assert all(limits(TOOL_BY_NAME[key], current) is not None for key in hints.get(field, []))
+        if i == 2:
+            assert "mcb_supply_items" in hints["added"] and "mcb_nei_item_action" in hints["changed"]
+        if i == 3:
+            assert "mcb_machine_work" in hints["added"]
+        if ro:
+            assert "mcb_supply_items" not in str(hints) and "mcb_ae_order" not in str(hints)
+        h["operationPolicy"] = current

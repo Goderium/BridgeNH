@@ -6,7 +6,7 @@ from mcp import types
 
 from .audit import recovery
 from . import nei_receipts
-from ..catalog.capabilities import capability
+from ..catalog.capabilities import capability, policy_discovery
 from ..compact_protocol import argument_hint
 
 
@@ -241,7 +241,7 @@ def project(name, data, refs):
     return out
 
 
-def present(result, name, args, refs, audit, *, full=False, event=None, unknown=False):
+def present(result, name, args, refs, audit, *, full=False, event=None, unknown=False, prior_policy=None):
     value = result.structuredContent
     data = value.get("data", {})
     report = data if isinstance(data, dict) else {}
@@ -263,6 +263,9 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
         if ok:
             try:
                 output["data"] = project(name, data, refs)
+                if (name == "mcb_policy" and args.get("scope") != "defaults"
+                        and (event or args.get("action") in ("set", "reload"))):
+                    output["data"]["discovery"] = policy_discovery(data, prior_policy)
             except (KeyError, IndexError, AttributeError, TypeError, ValueError):
                 # A version-specific optional field must not turn an acknowledged
                 # action into an unknown transport failure. Keep the complete record.
@@ -323,6 +326,11 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
         if projected:
             output["summarized"] = True
         if size(output) > (1024 if ok else 2048):
+            if name == "mcb_policy" and ok:
+                card = output.get("data", {})
+                card.pop("scopeLabel", None)
+                if size(output) > 1024 and "discovery" in card:
+                    card["discovery"] = {"more": card["discovery"]["more"]}
             if name.startswith("mcb_goal_") and ok and not output.get("auditUnavailable"):
                 card = output.get("data", {})
                 if "slots" in card:

@@ -31,7 +31,7 @@
 
 ## 原生书签管理
 
-先调用 `mcb_nei_bookmarks(screenId=...)` 读取 `contextToken`、当前书签页、各页的命名空间 ID、分组、当前可见行及精确条目 ID。条目分页只覆盖当前命名空间，后续页沿用令牌；界面、布局、物品/NBT、数量、分组或保留标记变化后重新读取。
+先调用 `mcb_nei_bookmarks(screenId=...)` 读取 `contextToken`、当前书签页、各页的命名空间 ID、分组、当前可见行及精确条目 ID。条目分页只覆盖当前命名空间，后续页沿用令牌；界面、布局、物品/NBT、数量、分组或保留标记变化后重新读取。紧凑模式用 `mcb_nei({"op":"bookmarks","args":{"screenId":"<current-screenId>"}})` 读取。删除最后一项后，NEI 在保存前整理空白占位页。
 
 `mcb_nei_bookmark_action` 均需当前 `screenId` 与 `contextToken`：
 

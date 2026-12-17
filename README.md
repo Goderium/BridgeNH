@@ -40,4 +40,6 @@ Capture, compare and query quests, manuals and recipes with the [execution datab
 
 The default `compact` mode exposes 16 tools and a separate context compaction hook. Start with `mcb_help()`. Read guides by `topic` and `section`. Query `mcb_help(topic="tools")` for operations under the current policy. Existing workflows can set `MCB_TOOL_MODE=legacy` in the MCP server environment.
 
+After switching policy with `mcb_policy`, check `discovery` for relevant tool names. Use `mcb_help` with `tool` and `op` for parameters.
+
 The [capability index](mcp-server/src/minecraft_codex_bridge/guides/capabilities.md) lists operations by canonical tool name. See [maintenance](mcp-server/src/minecraft_codex_bridge/guides/maintenance.md) for worker reloads, catalog updates and reconnection.

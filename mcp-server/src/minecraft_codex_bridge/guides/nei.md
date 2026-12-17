@@ -31,7 +31,7 @@ Use the native bookmark operations below for cleanup. Fake-cursor release is a s
 
 ## Native bookmark management
 
-Read `mcb_nei_bookmarks(screenId=...)` for `contextToken`, active namespace, namespace IDs, groups, visible rows and exact entry IDs. Entries page only within the active namespace; reuse the token for later pages. A changed screen, layout, item/NBT, quantity, group or retention invalidates the token. Refresh observation after manual changes or any mutation.
+Read `mcb_nei_bookmarks(screenId=...)` for `contextToken`, active namespace, namespace IDs, groups, visible rows and exact entry IDs. Entries page only within the active namespace; reuse the token for later pages. A changed screen, layout, item/NBT, quantity, group or retention invalidates the token. Refresh observation after manual changes or any mutation. For compact reads use `mcb_nei({"op":"bookmarks","args":{"screenId":"<current-screenId>"}})`. After the last removal NEI normalizes its empty placeholder page before saving.
 
 `mcb_nei_bookmark_action` requires the current `screenId` and `contextToken`:
 
@@ -55,7 +55,7 @@ One cleanup call handles at most 512 selected entries within 64 namespaces/4096 
 
 ## Observe focus, identity and bindings
 
-Start with current GUI/widgets/inventory/tooltip and, for a recipe screen, `mcb_nei`. A real ItemStack tooltip preserves state/NBT better than a registry+metadata template. Use exact-version source if structured data is insufficient, and native screenshots only for a necessary visual check. Tooltip queries do not move the physical mouse. Do not normally save screenshots; the bridge cannot clear host media history.
+Start with current GUI/widgets/inventory/tooltip and, for a recipe screen, `mcb_nei`. A real ItemStack tooltip preserves state/NBT better than a registry+metadata template. Use exact-version source if structured data is insufficient, and native screenshots only for a necessary visual check. Tooltip queries do not move the physical mouse. Do not normally save screenshots; the bridge cannot clear host media history. Use `mcb_gui`, `mcb_gui_widgets`, `mcb_inventory` and `mcb_gui_tooltip` for these reads. Look up precise identities with `mcb_item`. Reserve `mcb_capture` for necessary visual evidence.
 
 `mcb_nei(screenId=...)` reads the current public handler, original recipe references and PositionedStack inputs/outputs/other alternatives. Offset defaults zero, limit four/max sixteen; continue explicitly using returned pagination. includeTooltips defaults false and advanced does not emulate modifiers. Virtual recipe positions are not container slot numbers. Supported GT data includes raw items/fluids/EUt/duration/chance/conditions and displayOverclock, which is not actual machine processing.
 
@@ -63,7 +63,7 @@ Offsets refer to visible original recipe references, not the handler's entire re
 
 For human shortcuts, focus and hover matter. A focused search box can consume R/U/A as text; Enter/Esc or clicking outside removes focus, and the first Esc may only blur the box. Current registered bindings come from `mcb_bindings` or Controls. Modern versions use vanilla KeyBinding/options.txt entries `key_nei.options.keys.*`; old client.cfg keys.gui/hash values are not reliable runtime bindings. Many Shift/Ctrl/Alt combinations are handler semantics, not separately registered keys.
 
-`mcb_gui_key` supports fixed navigation and bounded text. A character callback cannot emulate Keyboard.isKeyDown, physical hover or modifiers. Use semantic APIs and report missing coverage without switching to OS input.
+`mcb_gui_key` supports fixed navigation and bounded text. A character callback cannot emulate Keyboard.isKeyDown, physical hover or modifiers. Use semantic APIs and report missing coverage without switching to OS input. Use `mcb_gui_click` only for supported coordinate gestures. Use `mcb_slot_click` for actual container slots and `mcb_ae_action` for virtual ME resources.
 
 ## Semantic opening and navigation
 
@@ -82,7 +82,7 @@ Bookmark action uses original recipeIndex and saveCount (default true), adding t
 
 ## Batch retrieval and creative inventory sync
 
-Preflight existing stock, ordinary 36-slot capacity, stack limits and total additions. Compose search -> wait for exact panel identity -> bind current neiItemId -> take in a bounded sequence. Search is asynchronous; ordinary waiting is about one second. Reconcile exact NBT/count increases and cursor once per batch. Submission is not pickup; after failure/unknown inspect the original batch instead of requesting items again.
+Preflight existing stock, ordinary 36-slot capacity, stack limits and total additions. Compose search -> wait for exact panel identity -> bind current neiItemId -> take in a bounded sequence. Search is asynchronous; ordinary waiting is about one second. Reconcile exact NBT/count increases and cursor once per batch. Submission is not pickup; after failure/unknown inspect the original batch instead of requesting items again. Check the creative player inventory tab with `mcb_open_inventory` before relying on slot updates. Use `mcb_sequence` for bounded, guarded batches.
 
 Minecraft 1.7.10 creative category tabs ignore some ordinary-inventory S2FPacketSetSlot updates; hotbar sync is not full inventory sync. With inventoryPlayerTabVersion>=1, open_inventory selects the native player inventory tab and returns its GUI state; reuse it. Older adapters expose inventoryTabWidgetId. Take requires this tab and refuses category pages before supply. For already divergent server/client state, compare both sides and use a normal container opening to trigger full-slot sync; closing a category tab alone may not repair lost updates. Never take again to repair a display.
 

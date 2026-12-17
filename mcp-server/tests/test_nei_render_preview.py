@@ -371,3 +371,23 @@ async def test_render_capture_hook_diagnostics_survive_compact_projection_withou
     assert compact["coverageSummary"]["partial"] is True
     assert operations(state) == ["bridge.health", "nei.view"]
     assert state["background"]["enabled"] is False
+
+
+def test_render_diagnostics_survive_expired_metadata_deadline(monkeypatch):
+    from minecraft_codex_bridge import workflows
+
+    monkeypatch.setattr(workflows, "MAX_METADATA_MILLIS", 0)
+    diagnostics = {"captureStatus": "captured", "emptyCapture": False, "terminalHookCalls": 45,
+        "privateLineHookCalls": 90, "shadowPassSkips": 45, "terminalAncestorSkips": 11,
+        "emptyTextInputs": 2, "recordingAttempts": 45, "terminalHooksLifetime": 9007199254740993,
+        "privateLineHooksLifetime": 9007199254740994}
+    data = {**RENDER, "data": {"lines": ["text"] * 1000, **RENDER["data"], **diagnostics}}
+    compact = project(data, {"kind": "read", "tool": "mcb_nei_view", "fields": []})
+    for key, expected in diagnostics.items():
+        assert compact["metadata"]["data." + key] == expected
+    assert compact["metadata"]["data.coverage.complete"] is False
+    assert compact["metadata"]["data.frameId"] == RENDER["data"]["frameId"]
+    assert compact["metadata"]["contextToken"] == CONTEXT["contextToken"]
+    assert compact["coverageSummary"]["metadataOmitted"] is True
+    assert compact["coverageSummary"]["unknownOrUnloaded"] is True
+    assert compact["coverageSummary"]["partial"] is True

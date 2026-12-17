@@ -1,6 +1,6 @@
 # BridgeNH operations
 
-Check the conversation with `mcb_connection`. List Prism instances with `mcb_clients`, bind explicitly, then read `mcb_state` and `mcb_policy`. Permissions, actual game mode and policy apply independently. Observe again after changing clients, worlds or policy.
+Check `mcb_connection`, list instances with `mcb_clients`, bind explicitly, then read `mcb_state` and `mcb_policy`. After a switch, `discovery` suggests tools. Permissions, game mode and policy apply independently. Observe again after client, world or policy changes.
 
 ## Goals and arguments
 

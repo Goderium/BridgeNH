@@ -1,6 +1,5 @@
 package com.Goderium.BridgeNH.common.bridge;
 
-import com.Goderium.BridgeNH.util.AdapterAccess;
 
 import com.Goderium.BridgeNH.client.control.BackgroundControl;
 import com.Goderium.BridgeNH.client.control.EmergencyReleaseKey;
@@ -51,15 +50,10 @@ import com.Goderium.BridgeNH.client.navigation.WalkingPathPlanner;
 import com.Goderium.BridgeNH.client.navigation.WalkingSweepProof;
 import com.Goderium.BridgeNH.client.nei.NeiControlAdapter;
 import com.Goderium.BridgeNH.client.nei.NeiBookmarkAdapter;
-import com.Goderium.BridgeNH.client.nei.NeiDataAdapter;
-import com.Goderium.BridgeNH.client.nei.NeiItemControlAdapter;
 import com.Goderium.BridgeNH.client.nei.NeiModifierHold;
-import com.Goderium.BridgeNH.client.nei.NeiNativeRenderProvider;
 import com.Goderium.BridgeNH.client.nei.NeiOverlayAdapter;
-import com.Goderium.BridgeNH.client.nei.NeiPreviewProvider;
 import com.Goderium.BridgeNH.client.nei.NeiPreviewResources;
 import com.Goderium.BridgeNH.client.nei.NeiViewAdapter;
-import com.Goderium.BridgeNH.client.nei.TooltipModifiers;
 import com.Goderium.BridgeNH.client.recording.ClientMessages;
 import com.Goderium.BridgeNH.client.recording.PlayerActivityRecorder;
 import com.Goderium.BridgeNH.client.render.FramebufferCapture;
@@ -75,7 +69,6 @@ import com.Goderium.BridgeNH.common.inventory.InspectManyPlayerInventory;
 import com.Goderium.BridgeNH.common.inventory.InventoryCapacity;
 import com.Goderium.BridgeNH.common.inventory.NativeHotbarSwap;
 import com.Goderium.BridgeNH.common.inventory.NativeSupplyAdapter;
-import com.Goderium.BridgeNH.common.inventory.PlayerSlotBinding;
 import com.Goderium.BridgeNH.common.inventory.SlotAcceptance;
 import com.Goderium.BridgeNH.common.inventory.WholeStackTransfer;
 import com.Goderium.BridgeNH.common.machine.DeveloperMachineTools;
@@ -146,7 +139,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiCommandBlock;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.inventory.GuiContainer;
@@ -176,8 +168,6 @@ import net.minecraftforge.client.event.GuiScreenEvent;
 import net.minecraftforge.client.event.GuiOpenEvent;
 import net.minecraftforge.client.event.ClientChatReceivedEvent;
 import net.minecraftforge.common.DimensionManager;
-import net.minecraftforge.common.util.ForgeDirection;
-import net.minecraftforge.fluids.IFluidHandler;
 import net.minecraftforge.event.world.ChunkEvent;
 import net.minecraftforge.event.world.WorldEvent;
 import org.lwjgl.input.Keyboard;
@@ -275,6 +265,11 @@ public class GameBridge {
     private volatile long scanEpoch;
     private final com.Goderium.BridgeNH.client.control.ReferenceGuard references =
             new com.Goderium.BridgeNH.client.control.ReferenceGuard();
+
+    private final OperationPreflight preflight = new OperationPreflight(sessionId, policies, references, goals);
+    private final NativeStatusWaits statusWaits = new NativeStatusWaits(new ReadAccess(), serverQueue, aeOrders);
+    private final OwnerObservations observations = new OwnerObservations(new ReadAccess(), clientQueue, serverQueue, nativeWaits);
+    private final NeiOperations nei = new NeiOperations(sessionId, background, neiBookmarks);
     // Server-thread only. Retain one actual actor cooldown across RPCs, never a world/inventory cache.
     private Object survivalCooldownServer;
     private String survivalCooldownPlayer;
@@ -326,7 +321,7 @@ public class GameBridge {
     }
 
     /** Measures the same native wait interval that the client can display. Background mailbox reads stay invisible. */
-    private final class NativeAwait implements AutoCloseable {
+    final class NativeAwait implements AutoCloseable {
         private final GameQueue.Control control;
         private final boolean visible;
         private final long started;
@@ -460,45 +455,9 @@ public class GameBridge {
         return clientQueue.await(clientQueue.submit(() -> {
             Minecraft client = Minecraft.getMinecraft(); refreshServerContext(client);
             if (inner != null) checkGoalActor(inner);
-            if (reference != null) {
-                references.requireContext(reference, sessionId, policies.revision());
-                control.guardExecution(() -> references.requireContext(reference, sessionId, policies.revision()));
-                if (operation.equals(JsonData.string(reference, "operation")))
-                    com.Goderium.BridgeNH.client.control.ReferenceGuard.checkTarget(client, reference, identifyScreen(client.currentScreen));
-            }
-            JsonObject args = supplied.deepCopy();
-            if (remoteWalk!=null && !remoteWalk.aborted && !GoalTasks.CONTROL.equals(operation) && !RequestRegistry.readOnly(operation) && !OperationPolicyRules.control(operation))
-                throw new BridgeException("busy","Stop the active remote walk before issuing another control action.");
-            boolean creative = client.thePlayer != null && client.thePlayer.capabilities.isCreativeMode;
-            OperationPolicyRules.check(operation, args, policies, serverContext != null || RemoteReadClient.INSTANCE.operatorReady(), creative, canTeleport(client) || RemoteReadClient.INSTANCE.operatorReady());
-            if (GoalTasks.handles(operation)) {
-                NativeGoals.admit(client, operation, args, reference, sessionId, expectedReleaseCount,
-                    references.epoch(), policies.revision(), serverContext != null);
-            } else if (inner == null && goals.busy() && !OperationPolicyRules.observesOrReleases(operation, args)
-                    && !"bridge.policy".equals(operation))
-                throw new BridgeException("busy", "A native goal owns input. Use task control.");
-            requireAvailableGuiInput(operation);
-            if ((VirtualGuiMouse.OPERATION.equals(operation) || "gui.key".equals(operation) || "gui.click".equals(operation) || "gui.widget_action".equals(operation)) && client.currentScreen != null
-                    && (client.currentScreen instanceof net.minecraft.client.gui.GuiChat || client.currentScreen instanceof GuiCommandBlock))
-                OperationPolicyRules.require(policies.permits("direct") && !policies.selected().get("readOnly").getAsBoolean(), "Chat/command GUI input requires full mutable policy.");
-            if (PlayerNavigation.OPERATION.equals(operation) || "player.plan_approach".equals(operation)) {
-                String key = PlayerNavigation.OPERATION.equals(operation) ? "strategy" : "movementStrategy";
-                String chosen = policies.selected().get("movement").getAsString();
-                String requested = args.has(key) ? args.get(key).getAsString() : chosen;
-                if ("path".equals(requested) || "tp".equals(requested)) {
-                    OperationPolicyRules.require(requested.equals(chosen), "Change persistent movement with bridge.policy before requesting a different movement policy.");
-                    requested = OperationPolicyRules.execution(chosen, client.thePlayer != null && client.thePlayer.capabilities.allowFlying && client.thePlayer.capabilities.isFlying, canTeleport(client));
-                    if (args.has("goal") && "interaction".equals(JsonData.string(args.getAsJsonObject("goal"), "type"))) requested = "walking";
-                    args.addProperty(key, requested);
-                }
-                if ("developer_teleport".equals(requested)) OperationPolicyRules.require("tp".equals(chosen) && canTeleport(client), "TP policy requires current normal tp permission.");
-                if ("ability_flight".equals(requested)) OperationPolicyRules.require(client.thePlayer != null && client.thePlayer.capabilities.allowFlying, "Flight requires current real ability.");
-            }
-            if (!OperationPolicyRules.control(operation) && !GoalTasks.CONTROL.equals(operation) && !"chat.send".equals(operation)) {
-                final long revision = policies.revision();
-                control.guardExecution(() -> { if (policies.revision() != revision) throw new BridgeException("policy_changed", "Policy or world changed; queued operation stopped without replay."); });
-            }
-            return args;
+            return preflight.check(client, operation, supplied, control, expectedReleaseCount, reference,
+                    inner != null, serverContext != null, remoteWalk != null && !remoteWalk.aborted,
+                    () -> identifyScreen(client.currentScreen), () -> canTeleport(client));
         }, 8000, control), 8000);
     }
 
@@ -633,9 +592,9 @@ public class GameBridge {
         if (AeSurvivalSource.INSPECT_OPERATION.equals(operation)) throw new BridgeException("invalid_request", "AE source inspection requires its developer AFTER context guard.");
         InspectManyPlayerInventory.request(operation, args, false, "developer".equals(profile));
         if ("qa.status".equals(operation) && PrivateDimensionQaAdapter.waitMillis(args) > 0)
-            return dispatchQaStatus(args, control);
+            return statusWaits.dispatchQaStatus(args, control);
         if (AeOrderAdapter.OPERATION.equals(operation) && AeOrderAdapter.waitMillis(args) > 0)
-            return dispatchAeOrderStatus(args, control);
+            return statusWaits.dispatchAeOrderStatus(args, control);
         if ("player.interact".equals(operation) && GuiDataAdapter.booleanArg(args, "requireSurvivalFlight", false))
             throw new BridgeException("invalid_request", "Airborne survival use requires its unchanged developer action context guard.");
         if ("player.plan_approach".equals(operation)) return approach(args, control, null).data;
@@ -1009,7 +968,7 @@ public class GameBridge {
         final long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(8000);
         return remoteRead(kind,read,CatalogData.text(args,"expectedConnectionId",128,""),args,control,deadline);
     }
-    private long observationRemaining(long deadline) {
+    static long observationRemaining(long deadline) {
         long millis=TimeUnit.NANOSECONDS.toMillis(deadline-System.nanoTime());
         if(millis<=0) throw new BridgeException("timeout","Read/comparison budget expired; no mutation submitted."); return millis;
     }
@@ -1127,141 +1086,31 @@ public class GameBridge {
             throw new BridgeException("world_paused", "The local world is paused. Inspect the current GUI and resume it before server operations; no operation was queued.");
     }
 
-    /** Reuse the native AE completion observer and the existing cancellable read/owner queues. */
-    private JsonObject dispatchAeOrderStatus(JsonObject args, GameQueue.Control control) throws ExecutionException, InterruptedException {
-        final int requested = AeOrderAdapter.waitMillis(args);
-        final long started = System.nanoTime(), deadline = started + TimeUnit.MILLISECONDS.toNanos(requested + 1500);
-        final java.util.concurrent.atomic.AtomicReference<AeOrderAdapter.StatusWait> owned = new java.util.concurrent.atomic.AtomicReference<AeOrderAdapter.StatusWait>();
-        Runnable cancellation = () -> { AeOrderAdapter.StatusWait wait = owned.get(); if (wait != null) wait.cancel(); };
-        control.onReadCancellation(cancellation);
-        try {
-            requireUnpausedServer();
-            AeStatusRead binding = serverQueue.await(serverQueue.submit(() -> {
-                EntityPlayerMP player = aeOrderPlayer(args);
-                ServerContext context = requireDeveloperContext();
-                requireAeWaitContext(context, player);
-                AeOrderAdapter.StatusWait wait = aeOrders.statusWait(player, args); owned.set(wait);
-                if (control.isCancelled()) wait.cancel();
-                return new AeStatusRead(context, player, scanEpoch, wait);
-            }, observationRemaining(deadline), control), observationRemaining(deadline));
-            long effective = Math.min(requested, Math.max(1, observationRemaining(deadline) - 1000));
-            final boolean signaled;
-            try (NativeAwait wait = new NativeAwait(control, true)) { signaled = binding.wait.await(effective); }
-            return serverQueue.await(serverQueue.submit(() -> {
-                EntityPlayerMP player = aeOrderPlayer(args);
-                ServerContext context = requireDeveloperContext();
-                requireAeWaitContext(context, player);
-                if (player != binding.player || player.worldObj != binding.world || context.server != binding.server || scanEpoch != binding.epoch)
-                    throw new BridgeException("ae_context_changed", "The bound AE order actor or loaded world changed during status waiting.");
-                JsonObject current = aeOrders.perform(player, args);
-                JsonObject receipt = new JsonObject(); receipt.addProperty("version", 1);
-                receipt.addProperty("requestedMillis", requested); receipt.addProperty("effectiveMillis", effective);
-                receipt.addProperty("signaled", signaled); receipt.addProperty("windowExpired", !signaled);
-                receipt.addProperty("terminal", !"running".equals(current.get("state").getAsString()));
-                receipt.addProperty("readOnly", true); receipt.addProperty("finalStateFresh", true);
-                receipt.addProperty("elapsedMillis", Math.max(0, System.nanoTime() - started) / 1000000D);
-                receipt.addProperty("source", "native_ae_completion_listener"); current.add("statusWait", receipt);
-                observationRemaining(deadline);
-                return current;
-            }, observationRemaining(deadline), control), observationRemaining(deadline));
-        } finally {
-            AeOrderAdapter.StatusWait wait = owned.get(); if (wait != null) wait.close();
-            control.clearReadCancellation(cancellation);
+    /** Owner-side reads shared by the status and observation dispatchers. */
+    final class ReadAccess {
+        private ReadAccess() {}
+        ServerContext context() { return requireDeveloperContext(); }
+        long epoch() { return scanEpoch; }
+        String session() { return sessionId; }
+        EntityPlayerMP player() { return goalServerPlayer(); }
+        EntityPlayerMP orderPlayer(JsonObject args) { return aeOrderPlayer(args); }
+        JsonObject qaStatus(JsonObject args) { return developerOperation("qa.status", args); }
+        void requireRunning() { requireUnpausedServer(); }
+        void checkWorld(ServerContext context, JsonObject args) { requireExpectedWorld(context, args); }
+        void refresh(Minecraft client) { requirePlayer(client); refreshServerContext(client); }
+        JsonObject observe(Minecraft client) { return snapshot(client); }
+        JsonObject inventory(Minecraft client, boolean allowPendingZero) {
+            return inspectManyPlayerInventory(client, allowPendingZero);
         }
+        NativeAwait measure(GameQueue.Control control) { return new NativeAwait(control, true); }
     }
 
-    private static void requireAeWaitContext(ServerContext context, EntityPlayerMP player) {
-        if (context.paused || System.nanoTime() - context.capturedAt > 1000000000L || player.isDead
-                || player.dimension != context.dimension || player.worldObj == null || player.worldObj.isRemote
-                || player.worldObj.provider == null || player.worldObj.provider.dimensionId != player.dimension)
-            throw new BridgeException("ae_context_changed", "AE status waiting requires a fresh unpaused authoritative player/world context.");
-    }
-
-    private static final class AeStatusRead {
-        final EntityPlayerMP player;
-        final World world;
-        final IntegratedServer server;
-        final long epoch;
-        final AeOrderAdapter.StatusWait wait;
-        AeStatusRead(ServerContext context, EntityPlayerMP player, long epoch, AeOrderAdapter.StatusWait wait) {
-            this.player = player; world = player.worldObj; server = context.server; this.epoch = epoch; this.wait = wait;
-        }
-    }
-
-    /** HTTP worker: server tickets register/check only; the normal game lifecycle keeps ticking during get(). */
-    private JsonObject dispatchQaStatus(JsonObject args, GameQueue.Control control) throws ExecutionException, InterruptedException {
-        final int requested = PrivateDimensionQaAdapter.waitMillis(args);
-        final String runId = CatalogData.text(args, "runId", 128, "");
-        if (runId.isEmpty()) throw new BridgeException("invalid_args", "Status waiting requires one explicit run ID.");
-        final long started = System.nanoTime(), deadline = started + TimeUnit.MILLISECONDS.toNanos(8000);
-        requireUnpausedServer();
-        QaStatusWait wait = serverQueue.await(serverQueue.submit(() -> {
-            ServerContext context = requireDeveloperContext();
-            EntityPlayerMP player = (EntityPlayerMP) operationPlayer(true);
-            if (player.isDead) throw new BridgeException("world_unavailable", "The authoritative server player is unavailable.");
-            // Native HQA retains its existing global status and ownership semantics without a completion wait.
-            if (player.dimension == 0 && player.worldObj != null && player.worldObj.provider.dimensionId == 0)
-                return new QaStatusWait(developerOperation("qa.status", args));
-            requireQaWaitContext(context, player);
-            return new QaStatusWait(context, player, scanEpoch, PrivateDimensionQaAdapter.completion(player, sessionId, runId));
-        }, qaWaitRemaining(deadline), control), qaWaitRemaining(deadline));
-        if (wait.fallback != null) return wait.fallback;
-        // Leave one second inside the existing eight-second dispatch deadline for a fresh owning-thread guard/read.
-        long effective = Math.min(requested, Math.max(0, qaWaitRemaining(deadline) - 1000));
-        String terminal;
-        try (NativeAwait measurement = new NativeAwait(control, true)) { terminal = PrivateDimensionQaAdapter.awaitCompletion(wait.completion, effective); }
-        if (terminal != null) PrivateDimensionQaAdapter.requireStatusRun(
-                PrivateDimensionQaAdapter.response(terminal, sessionId, wait.dimension, wait.provider), runId, true);
-        return serverQueue.await(serverQueue.submit(() -> {
-            ServerContext context = requireDeveloperContext();
-            EntityPlayerMP player = (EntityPlayerMP) operationPlayer(true);
-            requireQaWaitContext(context, player);
-            if (context.server != wait.server || player.worldObj != wait.world || player.dimension != wait.dimension
-                    || !context.playerId.equals(wait.playerId) || scanEpoch != wait.epoch
-                    || context.screenIdentity != wait.screen || !context.screenId.equals(wait.screenId))
-                throw new BridgeException("qa_context_changed", "The actual QA player, world or client context changed during status waiting.");
-            JsonObject current = developerOperation("qa.status", args);
-            PrivateDimensionQaAdapter.requireStatusRun(current, runId, terminal != null);
-            JsonObject receipt = new JsonObject(); receipt.addProperty("supported", true);
-            receipt.addProperty("requestedMillis", requested); receipt.addProperty("effectiveMillis", effective);
-            receipt.addProperty("completed", terminal != null); receipt.addProperty("timedOut", terminal == null);
-            receipt.addProperty("elapsedMillis", Math.max(0, System.nanoTime() - started) / 1000000.0);
-            receipt.addProperty("source", "normal_server_tick_completion"); current.add("statusWait", receipt);
-            return current;
-        }, qaWaitRemaining(deadline), control), qaWaitRemaining(deadline));
-    }
-
-    private void requireQaWaitContext(ServerContext context, EntityPlayerMP player) {
-        if (context.paused || System.nanoTime() - context.capturedAt > 1000000000L || player.isDead
-                || player.dimension != context.dimension || player.worldObj == null || player.worldObj.isRemote
-                || player.worldObj.provider == null || player.worldObj.provider.dimensionId != player.dimension)
-            throw new BridgeException("qa_context_changed", "QA status waiting requires a fresh unpaused authoritative player/world context.");
-    }
-
-    private static long qaWaitRemaining(long deadline) {
+    static long qaWaitRemaining(long deadline) {
         long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
         if (remaining <= 0) throw new BridgeException("timeout", "The bounded QA status-read deadline expired; the run is not cancelled.");
         return remaining;
     }
 
-    private static final class QaStatusWait {
-        final JsonObject fallback;
-        final CompletableFuture<?> completion;
-        final Object server, world, screen;
-        final UUID playerId;
-        final int dimension;
-        final String provider, screenId;
-        final long epoch;
-        QaStatusWait(JsonObject fallback) {
-            this.fallback = fallback; completion = null; server = world = screen = null; playerId = null;
-            dimension = 0; provider = screenId = ""; epoch = 0;
-        }
-        QaStatusWait(ServerContext context, EntityPlayerMP player, long epoch, CompletableFuture<?> completion) {
-            fallback = null; this.completion = completion; server = context.server; world = player.worldObj;
-            screen = context.screenIdentity; playerId = context.playerId; dimension = player.dimension;
-            provider = player.worldObj.provider.getClass().getName(); screenId = context.screenId; this.epoch = epoch;
-        }
-    }
 
     /** Context work always runs on its owning game thread; server reads keep their post-read client guard. */
     public GuardedContext.Result dispatchGuarded(String operation, JsonObject args, GameQueue.Control control, GuardedContext guard) throws ExecutionException, InterruptedException {
@@ -1288,7 +1137,7 @@ public class GameBridge {
             return SurvivalConstructionAdapter.dispatch(clientQueue, serverQueue, control, request, new SurvivalBuildStages(request, guard));
         }
         if (AeSurvivalSource.INSPECT_OPERATION.equals(operation)) {
-            guard.requireAeMaterialSourceRead(); return dispatchAeMaterialSource(new AeSurvivalSource.InspectionRequest(args), guard, control);
+            guard.requireAeMaterialSourceRead(); return observations.dispatchAeMaterialSource(new AeSurvivalSource.InspectionRequest(args), guard, control);
         }
         if ("player.place_block".equals(operation)) {
             if (GuiDataAdapter.booleanArg(args, "jumpUnderfoot", false)) {
@@ -1308,7 +1157,7 @@ public class GameBridge {
         if (inventoryRequest != null) guard.requirePlayerInventoryRead();
         if (args.has("nativeWait")) {
             guard.requirePlayerInventoryRead();
-            return dispatchNativeObservation(args, control, guard, inventoryRequest);
+            return observations.dispatchNativeObservation(args, control, guard, inventoryRequest);
         }
         if ("player.interact".equals(operation) && GuiDataAdapter.booleanArg(args, "requireSurvivalFlight", false))
             return dispatchSurvivalFlightUse(args, control, guard);
@@ -1530,175 +1379,6 @@ public class GameBridge {
         JsonObject gt = GregTechAdapter.identity(player.worldObj.getTileEntity(x, y, z)); if (gt != null) target.add("gregtech", gt);
         proof.add("targetIdentity", target); proof.addProperty("normalReach", reach); proof.addProperty("side", hit.sideHit);
         proof.addProperty("hitX", hit.hitVec.xCoord); proof.addProperty("hitY", hit.hitVec.yCoord); proof.addProperty("hitZ", hit.hitVec.zCoord); return proof;
-    }
-
-    /** Register/check on game owners; only the HTTP worker awaits normal END-tick read readiness. */
-    private GuardedContext.Result dispatchNativeObservation(JsonObject args, GameQueue.Control control, GuardedContext guard,
-            InspectManyPlayerInventory.Request inventoryRequest) throws ExecutionException, InterruptedException {
-        if (inventoryRequest == null) throw new BridgeException("invalid_request", "Native waits require complete player inventory and AFTER context.");
-        final NativeObservationWait.Request request = new NativeObservationWait.Request(args);
-        final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(8000);
-        final java.util.concurrent.atomic.AtomicReference<NativeObservationWait.Job> owned = new java.util.concurrent.atomic.AtomicReference<NativeObservationWait.Job>();
-        Runnable cancellation = () -> { NativeObservationWait.Job job = owned.get(); if (job != null) { job.cancel(); job.close(); } };
-        control.onReadCancellation(cancellation);
-        try {
-            final NativeWaitClient clientBinding = clientQueue.await(clientQueue.submit(() -> {
-                Minecraft client = Minecraft.getMinecraft(); requirePlayer(client); refreshServerContext(client);
-                JsonObject current = snapshot(client); guard.check(current); ServerContext context = requireDeveloperContext();
-                if (client.isGamePaused() || client.thePlayer.isDead || client.thePlayer.inventory.getItemStack() != null)
-                    throw new BridgeException("native_wait_context_changed", "Native observation requires an unpaused living actor and empty cursor.");
-                return new NativeWaitClient(context, client.theWorld, client.thePlayer.getEntityId(), client.thePlayer.inventory.currentItem, scanEpoch);
-            }, qaWaitRemaining(deadline), control), qaWaitRemaining(deadline));
-            final NativeWaitServer binding = serverQueue.await(serverQueue.submit(() -> {
-                NativeWaitServer value = new NativeWaitServer(request, clientBinding);
-                NativeObservationWait.Job job = nativeWaits.register(request, value, deadline); owned.set(job);
-                if (control.isCancelled()) { job.cancel(); job.close(); }
-                return value;
-            }, qaWaitRemaining(deadline), control), qaWaitRemaining(deadline));
-            NativeObservationWait.Job job = owned.get();
-            final String status;
-            try (NativeAwait measurement = new NativeAwait(control, true)) { status = job.await(Math.min(request.millis, Math.max(1, qaWaitRemaining(deadline) - 1500))); }
-            final JsonObject data = serverQueue.await(serverQueue.submit(() -> {
-                long observedAt = System.nanoTime();
-                binding.check();
-                binding.checkOwners();
-                JsonObject fresh = inspectMany(binding.world, args, true);
-                boolean matched = request.matches(fresh); binding.check();
-                binding.checkOwners();
-                if (System.nanoTime() >= deadline) throw new BridgeException("timeout", "Fresh final owner evidence arrived after the total read deadline.");
-                String finalStatus = System.nanoTime() - observedAt >= NativeObservationWait.TICK_WORK_NANOS ? "partial" : status;
-                fresh.add("nativeWait", job.receipt(finalStatus, matched)); return fresh;
-            }, qaWaitRemaining(deadline), control), qaWaitRemaining(deadline));
-            return clientQueue.await(clientQueue.submit(() -> {
-                Minecraft client = Minecraft.getMinecraft(); requirePlayer(client); refreshServerContext(client); ServerContext context = requireDeveloperContext();
-                clientBinding.check(context);
-                if (client.theWorld != clientBinding.world || client.thePlayer.getEntityId() != clientBinding.entityId
-                        || client.thePlayer.isDead || client.thePlayer.inventory.currentItem != clientBinding.slot || client.thePlayer.inventory.getItemStack() != null)
-                    throw new BridgeException("native_wait_context_changed", "The actual client actor or controls changed before final AFTER evidence.");
-                GuardedContext.Result result = InspectManyPlayerInventory.after(inventoryRequest, data, () -> inspectManyPlayerInventory(client, inventoryRequest.allowPendingZero), () -> {
-                    JsonObject current = snapshot(client); current.getAsJsonObject("player").addProperty("playerId", client.thePlayer.getUniqueID().toString()); return current;
-                }, guard);
-                if (System.nanoTime() >= deadline) throw new BridgeException("timeout", "Complete owner/player AFTER evidence arrived after the total read deadline.");
-                return result;
-            }, qaWaitRemaining(deadline), control), qaWaitRemaining(deadline));
-        } finally {
-            control.clearReadCancellation(cancellation); NativeObservationWait.Job job = owned.get(); if (job != null) job.close();
-        }
-    }
-    private final class NativeWaitClient {
-        final Object server, world, screen; final UUID actor; final String screenId; final int dimension, entityId, slot; final long epoch;
-        NativeWaitClient(ServerContext context, Object world, int entityId, int slot, long epoch) {
-            server = context.server; this.world = world; screen = context.screenIdentity; screenId = context.screenId;
-            actor = context.playerId; dimension = context.dimension; this.entityId = entityId; this.slot = slot; this.epoch = epoch;
-        }
-        void check(ServerContext context) {
-            if (context.server != server || context.dimension != dimension || !actor.equals(context.playerId) || context.screenIdentity != screen
-                    || !screenId.equals(context.screenId) || context.paused || !context.developer || scanEpoch != epoch
-                    || System.nanoTime() - context.capturedAt > 1000000000L)
-                throw new BridgeException("native_wait_context_changed", "Actual world, actor, GUI or context changed during the bounded read.");
-        }
-    }
-    private final class NativeWaitServer implements NativeObservationWait.Access {
-        final NativeObservationWait.Request request; final NativeWaitClient client; final EntityPlayerMP player; final World world;
-        final Container container; final int window; final ItemStack held; final Block[] blocks; final TileEntity[] tiles; final Object[] metas;
-        private boolean ownersBound;
-        final double x, y, z; final float yaw, pitch;
-        NativeWaitServer(NativeObservationWait.Request request, NativeWaitClient client) {
-            this.request = request; this.client = client; player = (EntityPlayerMP) operationPlayer(true); world = player.worldObj;
-            container = player.openContainer; window = container == null ? -1 : container.windowId;
-            held = player.getHeldItem() == null ? null : player.getHeldItem().copy(); x = player.posX; y = player.posY; z = player.posZ; yaw = player.rotationYaw; pitch = player.rotationPitch;
-            blocks = new Block[request.owners.size()]; tiles = new TileEntity[request.owners.size()]; metas = new Object[request.owners.size()]; check();
-            for (int i = 0; i < request.owners.size(); i++) {
-                NativeObservationWait.Owner owner = request.owners.get(i); requireLoaded(owner);
-                blocks[i] = world.getBlock(owner.x, owner.y, owner.z); tiles[i] = world.getTileEntity(owner.x, owner.y, owner.z);
-                if (tiles[i] == null || tiles[i].isInvalid()) throw new BridgeException("native_wait_identity_changed", "The actual loaded owner tile is unavailable.");
-                if (owner.metaClass != null) {
-                    metas[i] = AdapterAccess.call(tiles[i], "getMetaTileEntity");
-                    if (metas[i] == null || !owner.metaClass.equals(metas[i].getClass().getName()))
-                        throw new BridgeException("native_wait_identity_changed", "The actual public GT meta object is unavailable.");
-                }
-                owner.check(block(world, owner.x, owner.y, owner.z, true));
-            }
-            ownersBound = true; check();
-        }
-        private void requireLoaded(NativeObservationWait.Owner owner) {
-            if (owner.dimension != client.dimension || world.provider.dimensionId != owner.dimension
-                    || !world.getChunkProvider().chunkExists(owner.x >> 4, owner.z >> 4) || !world.blockExists(owner.x, owner.y, owner.z))
-                throw new BridgeException("chunk_unloaded", "Native observation reads only the declared already-loaded actual dimension.");
-        }
-        public void check() {
-            client.check(requireDeveloperContext());
-            if (world == null || world.isRemote || DimensionManager.getWorld(client.dimension) != world || player.worldObj != world
-                    || player.isDead || player.dimension != client.dimension || player.getEntityId() != client.entityId
-                    || operationPlayer(true) != player || player.inventory.currentItem != client.slot || player.inventory.getItemStack() != null
-                    || player.openContainer != container || container == null || container.windowId != window
-                    || !ItemStack.areItemStacksEqual(held, player.getHeldItem()) || player.posX != x || player.posY != y || player.posZ != z
-                    || player.rotationYaw != yaw || player.rotationPitch != pitch)
-                throw new BridgeException("native_wait_context_changed", "Actual server player, world, container, selection, held stack or pose changed during the read.");
-            if (ownersBound) checkOwners();
-        }
-        public JsonObject read(NativeObservationWait.Owner owner) {
-            int index = request.owners.indexOf(owner); checkObject(index);
-            JsonObject result = block(world, owner.x, owner.y, owner.z, true); checkObject(index); return result;
-        }
-        void checkOwners() {
-            for (int i = 0; i < request.owners.size(); i++) {
-                checkObject(i);
-            }
-        }
-        private void checkObject(int index) {
-            NativeObservationWait.Owner owner = request.owners.get(index); requireLoaded(owner);
-            if (world.getBlock(owner.x, owner.y, owner.z) != blocks[index] || world.getBlockMetadata(owner.x, owner.y, owner.z) != owner.metadata
-                    || world.getTileEntity(owner.x, owner.y, owner.z) != tiles[index] || tiles[index].isInvalid()
-                    || owner.metaClass != null && (AdapterAccess.call(tiles[index], "getMetaTileEntity") != metas[index]
-                        || AdapterAccess.call(metas[index], "getBaseMetaTileEntity") != tiles[index]))
-                throw new BridgeException("native_wait_identity_changed", "An actual block, metadata, tile or public GT meta object changed during observation.");
-        }
-        public long worldTick() { return world.getTotalWorldTime(); }
-    }
-
-    /** Three owning-queue read barriers; no force-loading, native mutation or client objects on the server thread. */
-    private GuardedContext.Result dispatchAeMaterialSource(AeSurvivalSource.InspectionRequest request, GuardedContext guard, GameQueue.Control control) throws ExecutionException, InterruptedException {
-        final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(8000);
-        final AeSourceReadBinding binding = clientQueue.await(clientQueue.submit(() -> {
-            Minecraft client = Minecraft.getMinecraft(); requirePlayer(client); refreshServerContext(client);
-            JsonObject snapshot = snapshot(client); guard.check(snapshot); ServerContext context = requireDeveloperContext();
-            if (!sessionId.equals(request.session)) throw new BridgeException("stale_session", "AE inspection expectedSessionId changed.");
-            JsonObject worldArgs = new JsonObject(); worldArgs.addProperty("expectedWorld", request.world); requireExpectedWorld(context, worldArgs);
-            if (context.dimension != request.dimension || client.thePlayer.dimension != request.dimension || client.theWorld.provider.dimensionId != request.dimension)
-                throw new BridgeException("DIMENSION_CHANGED", "AE source inspection only reads the actor's current actual dimension.");
-            if (context.paused || client.thePlayer.isDead) throw new BridgeException("invalid_state", "AE source inspection requires an unpaused actual living actor.");
-            return new AeSourceReadBinding(context, client.theWorld, scanEpoch);
-        }, 8000, control), 8000);
-        long remaining = qaWaitRemaining(deadline);
-        JsonObject data = serverQueue.await(serverQueue.submit(() -> {
-            ServerContext context = requireDeveloperContext();
-            if (context.server != binding.server || !context.playerId.equals(binding.actorId) || context.dimension != request.dimension
-                    || context.paused || System.nanoTime() - context.capturedAt > 1000000000L || scanEpoch != binding.epoch)
-                throw new BridgeException("stale_world", "AE source inspection authoritative context changed before its read.");
-            EntityPlayerMP player = (EntityPlayerMP) operationPlayer(true);
-            if (player.isDead || player.worldObj == null || player.worldObj.isRemote || player.dimension != request.dimension || player.worldObj.provider.dimensionId != request.dimension)
-                throw new BridgeException("invalid_state", "AE source inspection actual authoritative actor/world is unavailable.");
-            JsonObject result = AeSurvivalSource.inspect(player, request); result.addProperty("actorUuid", player.getUniqueID().toString());
-            result.addProperty("actorEntityId", player.getEntityId()); return result;
-        }, remaining, control), remaining);
-        remaining = qaWaitRemaining(deadline);
-        return clientQueue.await(clientQueue.submit(() -> {
-            Minecraft client = Minecraft.getMinecraft(); requirePlayer(client); refreshServerContext(client); ServerContext context = requireDeveloperContext();
-            if (context.server != binding.server || !context.playerId.equals(binding.actorId) || client.theWorld != binding.clientWorld
-                    || client.thePlayer.dimension != request.dimension || client.thePlayer.isDead || scanEpoch != binding.epoch
-                    || client.thePlayer.getEntityId() != data.get("actorEntityId").getAsInt())
-                throw new BridgeException("stale_world", "AE source inspection actor/world changed before its AFTER receipt.");
-            JsonObject snapshot = snapshot(client); guard.check(snapshot); return guard.result(data, snapshot);
-        }, remaining, control), remaining);
-    }
-    private static final class AeSourceReadBinding {
-        final Object server, clientWorld;
-        final UUID actorId;
-        final long epoch;
-        AeSourceReadBinding(ServerContext context, Object clientWorld, long epoch) {
-            server = context.server; actorId = context.playerId; this.clientWorld = clientWorld; this.epoch = epoch;
-        }
     }
 
     /** HTTP response completion only updates pure lifecycle and scan delivery metadata. */
@@ -1976,13 +1656,8 @@ public class GameBridge {
                 client.thePlayer.getUniqueID(), client.currentScreen != null, client.isGamePaused(), System.nanoTime(), client.currentScreen, identifyScreen(client.currentScreen)) : null;
     }
 
-    private static void requireAvailableGuiInput(String operation) {
-        if (RequestRegistry.readOnly(operation) || VirtualGuiMouse.OPERATION.equals(operation) || "gui.close".equals(operation)) return;
-        if (operation.startsWith("gui.") || operation.startsWith("ae.") || operation.startsWith("nei.")) VirtualGuiMouse.INSTANCE.requireIdle();
-    }
-
     private JsonObject clientOperation(String operation, JsonObject args, GameQueue.Control control) {
-        requireAvailableGuiInput(operation);
+        OperationPreflight.requireAvailableGuiInput(operation);
         Minecraft client = Minecraft.getMinecraft();
         switch (operation) {
             case "bridge.policy": return policy(args);
@@ -2027,67 +1702,27 @@ public class GameBridge {
                 return GuiDataAdapter.tooltip(client, tooltipScreen, args,
                         nativeButtons(tooltipScreen));
             case "nei.inspect":
-                requirePlayer(client);
-                return NeiDataAdapter.inspect(client, requireGui(client, args), args);
             case "nei.view":
-                requirePlayer(client);
-                return NeiViewAdapter.inspect(client, requireGui(client, args), args, sessionId);
             case "nei.bookmarks":
                 requirePlayer(client);
-                return neiBookmarks.inspect(requireGui(client, args), client.theWorld, args);
+                return nei.read(operation, client, requireGui(client, args), args);
             case "nei.bookmark_action":
+            case "nei.item_action":
+            case "nei.preview_control":
+            case "nei.navigate":
                 requirePlayer(client);
-                GuiScreen bookmarkScreen = requireGui(client, args);
-                requireCurrentContainer(client, bookmarkScreen);
-                return controlResult(client, args, neiBookmarks.perform(bookmarkScreen, client.theWorld, args));
+                GuiScreen neiScreen = requireGui(client, args);
+                if ("nei.bookmark_action".equals(operation) || "nei.item_action".equals(operation))
+                    requireCurrentContainer(client, neiScreen);
+                return controlResult(client, args, nei.control(operation, client, neiScreen, args, "developer".equals(profile)));
             case "research.read":
                 requirePlayer(client);
                 return ResearchDataAdapter.inspect(client, args);
-            case "nei.preview_control":
-                requirePlayer(client);
-                GuiScreen previewScreen = requireGui(client, args);
-                NeiViewAdapter.validateContext(previewScreen, args, sessionId);
-                if ("preview_render_capture".equals(JsonData.string(args, "action"))) {
-                    JsonObject capture = NeiNativeRenderProvider.capture(previewScreen, args);
-                    capture.addProperty("action", "preview_render_capture");
-                    capture.addProperty("contextToken", NeiViewAdapter.refreshCaptureContext(previewScreen, args, sessionId));
-                    capture.addProperty("contextRefreshed", true); capture.addProperty("requiresViewRefresh", false);
-                    capture.addProperty("currentScreenChanged", client.currentScreen != previewScreen);
-                    return controlResult(client, args, capture);
-                }
-                JsonObject previewControl = NeiPreviewProvider.control(previewScreen, args);
-                previewControl.addProperty("currentScreenChanged", client.currentScreen != previewScreen);
-                finishNeiPreviewControl(previewControl);
-                return controlResult(client, args, previewControl);
             case "nei.open":
                 requirePlayer(client);
                 if (!identifyScreen(client.currentScreen).equals(JsonData.string(args, "screenId")))
                     throw new BridgeException("stale_screen", "screenId does not match the current screen, including an empty ID when no GUI is open.");
                 return controlResult(client, args, NeiControlAdapter.open(client, client.currentScreen, args));
-            case "nei.navigate":
-                requirePlayer(client);
-                GuiScreen neiNavigationScreen = requireGui(client, args);
-                NeiControlAdapter.validateNavigation(args);
-                if ("pause".equals(JsonData.string(args, "action"))) {
-                    if (!background.active(client)) throw new BridgeException("background_required", "NEI Shift hold requires full background takeover.");
-                    TooltipModifiers.probe();
-                    if (!TooltipModifiers.diagnostics().get("hookObserved").getAsBoolean()) throw new BridgeException("unsupported", "Actual Keyboard.isKeyDown hook is unavailable; no Shift hold installed.");
-                    int recipe = JsonData.integer(args, "index", 0, 100000);
-                    NeiOverlayAdapter.findWidget(neiNavigationScreen, recipe);
-                    Object world = client.theWorld, handler = ExpandedGuiApi.call(neiNavigationScreen, "getHandler");
-                    String view = LogicalGuiPointer.viewMarker(neiNavigationScreen);
-                    return controlResult(client, args, NeiModifierHold.arm(recipe, args.has("ttl_ms") ? JsonData.integer(args, "ttl_ms", 100, 60000) : 15000,
-                            () -> client.currentScreen == neiNavigationScreen && client.theWorld == world && client.thePlayer != null && !client.thePlayer.isDead && background.active(client)
-                                    && handler == ExpandedGuiApi.call(neiNavigationScreen, "getHandler") && view.equals(LogicalGuiPointer.viewMarker(neiNavigationScreen))));
-                }
-                if ("bookmark".equals(JsonData.string(args, "action")) && args.has("taskId"))
-                    return controlResult(client, args, neiBookmarks.addRecipe(neiNavigationScreen, client.theWorld, args));
-                return controlResult(client, args, NeiControlAdapter.navigate(client, neiNavigationScreen, args));
-            case "nei.item_action":
-                requirePlayer(client);
-                GuiScreen neiItemScreen = requireGui(client, args);
-                requireCurrentContainer(client, neiItemScreen);
-                return controlResult(client, args, NeiItemControlAdapter.perform(client, neiItemScreen, args, "developer".equals(profile)));
             case "waila.inspect": return WailaDataAdapter.inspect(client, args);
             case "ae.inspect":
                 requirePlayer(client);
@@ -2595,11 +2230,7 @@ public class GameBridge {
 
     @com.google.common.annotations.VisibleForTesting
     public static void finishNeiPreviewControl(JsonObject result) {
-        boolean invalidate = result.get("currentScreenChanged").getAsBoolean()
-                || !("set_camera".equals(JsonData.string(result, "action")) || "unchanged".equals(JsonData.string(result, "status")));
-        if (invalidate) NeiViewAdapter.invalidateRendered();
-        result.addProperty("requiresViewRefresh", invalidate);
-        result.addProperty("contextPreserved", !invalidate);
+        NeiOperations.finishNeiPreviewControl(result);
     }
 
     private JsonObject controlResult(Minecraft client, JsonObject args, JsonObject result) {
@@ -5950,7 +5581,7 @@ public class GameBridge {
         return result;
     }
 
-    private static class ServerContext {
+    static final class ServerContext {
         final IntegratedServer server;
         final int dimension;
         final boolean developer;

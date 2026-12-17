@@ -96,7 +96,19 @@ _EXAMPLES = {
 }
 
 
-def example(tool, op=None):
+def _compat_example(route, payload):
+    if route == "nei_bookmarks":
+        return {"screenId": "<current-screenId>"}
+    if route == "ae_order":
+        context = {"expectedSessionId": "<sessionId>", "expectedWorld": "<world>", "dimension": 0}
+        if isinstance(payload, dict) and payload.get("action") == "resume":
+            return {**context, "action": "resume", "requestId": "<original-id>"}
+        return {**context, "action": "start", "requestId": "<fresh-id>",
+                "terminal": {**_POINT, "targetIdentity": {"registryName": "<observed-block>"}},
+                "item": {"registryName": "minecraft:planks", "metadata": 0}, "amount": 1}
+
+
+def example(tool, op=None, payload=None):
     key = tool.removeprefix("mcb_")
     goal = key + "." + (op or "")
     if goal in _EXAMPLES:
@@ -105,6 +117,9 @@ def example(tool, op=None):
                     "ae.setup", "ae.craft", "nei.recipe", "nei.remove", "task.insert"):
             data["requestId"] = "<fresh-id>"
         return data
+    if op in ROUTES.get(key, {}):
+        native = _compat_example(ROUTES[key][op], payload)
+        return {"op": op, "args": native} if native else None
     if key in GOALS:
         return example(tool, GOALS[key][0][0])
     return {"state": {"op": "snapshot"}, "policy": {"action": "status"},
@@ -114,7 +129,13 @@ def example(tool, op=None):
 
 def argument_hint(tool, args):
     op = args.get("op") if isinstance(args, dict) else None
-    sample = example(tool, op if isinstance(op, str) else None)
+    envelope = args if isinstance(args, dict) else {}
+    native = envelope.get("tool")
+    if tool in ("mcb_call", "mcb_observe") and isinstance(native, str) and not op:
+        payload = _compat_example(native.removeprefix("mcb_"), envelope.get("args"))
+        return {"example": {"tool": native, "args": payload}} if payload and not (
+            tool == "mcb_observe" and native != "mcb_nei_bookmarks") else {}
+    sample = example(tool, op if isinstance(op, str) else None, envelope.get("args"))
     if not sample:
         return {}
     hint = {"example": sample}

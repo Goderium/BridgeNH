@@ -1,6 +1,6 @@
 # BridgeNH 操作入口
 
-先用 `mcb_connection` 核对对话。用 `mcb_clients` 列出 Prism 实例，明确绑定后读取 `mcb_state` 和 `mcb_policy`。授权、实际游戏模式与操作策略分别生效。切换实例、存档或策略后重新观察。
+用 `mcb_connection` 核对对话，`mcb_clients` 列出实例。明确绑定后读取 `mcb_state` 和 `mcb_policy`。切换策略后按 `discovery` 查找工具。授权、游戏模式和策略分别生效。切换实例、存档或策略后重新观察。
 
 ## 目标与参数
 

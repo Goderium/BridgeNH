@@ -14,6 +14,8 @@
 
 `GameBridge.prepareOperation` 在客户端线程检查策略、会话、世界和目标，写入前复核并接管。`GoalTasks` 管理单写入队列、请求身份、进度修订和中断。`NativeGoals` 编排线程间的有界等待。`GuiSnapshot` 统一生成界面观察并记录 ME 操作结束时的窗口身份。`ChestExchange` 分别处理每个来源栈的点击派发与同步确认。箱内取物复用普通槽位点击的可选 BogoSorter 输入准备。事务已接受而客户端仍显示旧值时，集成服可重发已核实的窗口及光标状态。双端观察一致后才继续点击。`ChestDelivery`、`RecipeGoals` 和 `AeGoals` 分别处理库存守恒、实时配方与书签、ME 配置与订单。只有所属游戏线程可访问玩家、界面和容器。
 
+`GameBridge` 保留队列、紧急交还和公开分发入口。`OperationPreflight` 在同一客户端队列任务中核对引用、策略、任务归属和界面输入，并注册策略修订检查。`NeiOperations` 在界面校验后分发读取和控制请求。`NativeStatusWaits` 注册 AE 和 QA 完成等待，`OwnerObservations` 在机器及 AE 物料读取前后核对双端身份。两者通过 `GameBridge.ReadAccess` 获取所属线程的当前状态，仅请求工作线程等待完成。
+
 `NeiItemSearch` 按需在客户端线程分段检索当前 NEI 变体列表。目录或语言变化会使正在进行的检索失效。名称解析使用当前显示名，客户端提供对应翻译时也匹配英文回退名。集成服的 `guardedNeiReads` 允许紧凑模式在 `nei.view`、`nei.inspect` 和 `nei.bookmarks` 中复用已核实的能力。客户端检查会话、世界代次、策略修订、维度、界面和急停计数。受保护的读取失败后清除缓存，不自动重试。写入保留原有控制检查。
 
 ## Python 包
