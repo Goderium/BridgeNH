@@ -7,6 +7,18 @@ The Forge client mod and external Python MCP server share this contract.
 The Chinese companion explains this contract for human review; operation names,
 fields, schemas and actual calls remain defined by this English reference and code.
 
+## MCP entrypoints and receipts
+
+`MCB_TOOL_MODE=compact` is the default. Direct management uses `mcb_clients`, `mcb_connection` and `mcb_backend`. The other fixed tools are `mcb_policy`, `mcb_help`, `mcb_state`, `mcb_observe`, `mcb_move`, `mcb_interact`, `mcb_gui`, `mcb_inventory`, `mcb_nei`, `mcb_ae`, `mcb_dialogue`, `mcb_task` and `mcb_call`. The `mcb_compaction_cursor` hook stays independent. Explicit `legacy` mode publishes the original catalog and receipts. The operation descriptions below use canonical names.
+
+`mcb_help()` returns the quick start. Request a `topic` index and read one `section`. `topic="tools"` lists operations under the current policy and marks unbound results `unfiltered`. Request `tool` or a goal pair (`tool`, `op`) for the canonical input schema and constraints, or `capability` for guidance. Page with `nextOffset`. Refresh after a binding, policy or catalog change.
+
+Select goals with `op` and pass canonical arguments in `args`. For a secondary call supply `tool` and `args` to `mcb_observe` (read-only) or `mcb_call`. The frontend supplies conversation, binding generation and catalog guards. Invoke management and hooks directly. The `mcb_sequence.call` compatibility envelope is exclusive to `legacy`.
+
+Pass `targetRef`, `windowRef` and `stackRef` alongside `args`. References expire after 90 seconds or eviction from the worker's 512-entry cache. They bind the conversation, session, world, dimension, policy revision and manual release generation. Stack references require complete identity and no item tag. `bridge.health.referenceEpoch` tracks changes of client world object. The client checks the optional `referenceGuard` context and target on the existing `/v1/call` queue. Observe again after `stale_reference`.
+
+Request the complete operation result with `detail="full"` or `debug=true`. Retrieve a retained record for this conversation and client with `mcb_state(op="receipt",receiptId=...)`. Oversized records can retain only a summary, recovery identifiers and hashes. Ordinary logging and knowledge extraction run asynchronously. Bound worker errors, partial results, unknown effects and order identities are written locally before return. `auditUnavailable` indicates storage failure. `playerHandoff` and `policyChange` appear on the call that observes the change. Reconcile an uncertain effect by its original identity before any further action.
+
 ## Transport
 
 - HTTP bound to `127.0.0.1`, default port `25671` (configurable).

@@ -278,7 +278,7 @@ async def test_real_worker_switch_preserves_movement_and_unknown_write(tmp_path,
     try:
         assert supervisor.state == "running"
         before = supervisor.status()
-        async with create_connected_server_and_client_session(make_frontend(supervisor), raise_exceptions=True) as session:
+        async with create_connected_server_and_client_session(make_frontend(supervisor, mode="legacy"), raise_exceptions=True) as session:
             tools = (await session.list_tools()).tools
             args = ARGS if name == "mcb_approach" else dict(windowId=0, slot=1, button=0, mode=0)
             failed = await session.call_tool(name, args)

@@ -1,5 +1,7 @@
 # GTNH 客户端操作指南入口
 
+默认入口见[快速入门](compact_zh.md)。下文业务名可传入 `mcb_observe` 或 `mcb_call` 的 `tool`，原参数放入 `args`。
+
 | 需要了解的内容 | 优先查询 |
 | --- | --- |
 | 任务要求、配方或机器手册 | 核对版本后检索该实例的[执行数据库](packdata_zh.md)。 |
@@ -13,7 +15,7 @@
 
 工作目录和记录规范见 [workspace](workspace_zh.md)，`mcb_help({"topic":"workspace"})`；分层验收与可选 QA 见 [testing](testing_zh.md)，`mcb_help({"topic":"testing"})`。首次了解后按任务查阅相关小节，不增加每次动作前的必读步骤。
 
-兼容的 worker、目录与指南更新使用 `mcb_backend_status` 和 `mcb_backend_restart`，保留前端及对话绑定；固定前端、启动指引或依赖变化需 MCP 重连，Java 修改需正常重启所选客户端。受保护的操作流程和宿主实际刷新检查见[维护指南](maintenance_zh.md#执行并验收-worker-热重启)。
+使用 `mcb_backend` 的 `status` 和 `restart` 检查并热重载 worker。`legacy` 对应 `mcb_backend_status` 和 `mcb_backend_restart`。前端或依赖修改需要重连 MCP，Java 修改需要重新启动目标客户端。详见[维护指南](maintenance_zh.md)。
 
 修改源码不等于更新已安装运行环境。遵守部署、重启和打包限制，不把重启 Codex 或修改全局设置当作常规修复；用户禁止必要重启时完成独立工作并暂停依赖步骤。保留未决订单、未知效果与会话校验，不重放动作；对话助手自身修改使用其支持的停止/启动流程。
 

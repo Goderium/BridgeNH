@@ -18,7 +18,7 @@ from .backend_catalog import catalog_change, validate_contract
 from .backend_connections import ConversationConnections
 from .backend_transport import BackendError, MAX_FRAME, PROTOCOL, decode, encode, fingerprint, runtime_versions
 
-STABLE_FILES = ("__init__.py", "_version.py", "frontend.py", "backend_supervisor.py", "backend_catalog.py", "backend_connections.py", "connection_binding.py", "backend_transport.py", "local_config.py", "prism_instances.py")
+STABLE_FILES = ("compact_protocol.py", "__init__.py", "_version.py", "frontend.py", "backend_supervisor.py", "backend_catalog.py", "backend_connections.py", "connection_binding.py", "backend_transport.py", "local_config.py", "prism_instances.py")
 
 
 def source_files(root):

@@ -21,7 +21,7 @@ async def test_added_removed_and_changed_tools_rediscovered_on_same_connection(t
     instance = Supervisor(root, environment=isolated_environment(tmp_path), snapshot_directory=tmp_path)
     await instance.start()
     assert instance.state == "running", instance.status()
-    server = make_frontend(instance)
+    server = make_frontend(instance, mode="legacy")
     notifications = []
     async def observe(message):
         if isinstance(message, types.ServerNotification):
@@ -82,7 +82,7 @@ async def test_resource_changes_notify_only_resource_catalog(supervisor):
     async def observe(message):
         if isinstance(message, types.ServerNotification):
             notifications.append(message.root.method)
-    async with create_connected_server_and_client_session(make_frontend(supervisor), message_handler=observe) as session:
+    async with create_connected_server_and_client_session(make_frontend(supervisor, mode="legacy"), message_handler=observe) as session:
         before = await session.list_resources()
         path = supervisor.root / "application" / "descriptions.py"
         path.write_text(path.read_text(encoding="utf-8").replace('description="Fixed local guide', 'description="Updated local guide'), encoding="utf-8")
@@ -97,7 +97,7 @@ async def test_resource_changes_notify_only_resource_catalog(supervisor):
 
 
 async def test_notification_failure_retries_without_restarting_or_claiming_client_refresh(supervisor, monkeypatch):
-    server = make_frontend(supervisor)
+    server = make_frontend(supervisor, mode="legacy")
     async with create_connected_server_and_client_session(server) as session:
         await session.list_tools()
         connection = next(iter(server.catalog_sessions))
@@ -133,7 +133,7 @@ async def test_state_handoff_failure_does_not_publish_catalog(supervisor, monkey
         child.rpc = refuse_state
         return child
     monkeypatch.setattr(supervisor, "candidate", candidate)
-    server = make_frontend(supervisor)
+    server = make_frontend(supervisor, mode="legacy")
     async with create_connected_server_and_client_session(server) as session:
         before = await session.list_tools()
         path = supervisor.root / "application" / "descriptions.py"

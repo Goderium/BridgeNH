@@ -499,6 +499,10 @@ class _TrackedClient:
         self.configuration = task.client.configuration
         self.rpc_epoch = 0
 
+    def scoped_health(self, operation, credentials, *, protected=False):
+        # Discovery belongs to this pinned transport, never the parent session.
+        return BridgeClient.scoped_health(self, operation, credentials, protected=protected)
+
     async def invoke(self, operation: str, args: dict[str, Any]) -> dict[str, Any]:
         # Reuse the transport's public protocol/capability discovery with our pinned call path.
         if operation == "recipes.query" and self.task.recipe_query_preflight_verified:

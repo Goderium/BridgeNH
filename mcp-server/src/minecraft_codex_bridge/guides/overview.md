@@ -1,5 +1,7 @@
 # BridgeNH native client operation guide
 
+See [quick start](compact.md) for the default entrypoints. Pass the business names below as `tool` and their original parameters as `args` to `mcb_observe` or `mcb_call`.
+
 This guide is available offline for Minecraft 1.7.10 / GT New Horizons. Use the installer, CLI and logs for setup and diagnosis. Use the dedicated interface for each supported operation. Reserve the virtual mouse for [uncovered GUI gestures or pointer tests](operations.md#gui-mouse-gestures). If a required step depends on desktop Computer Use, [report the error immediately](workspace.md#native-control-gap-and-feedback-template). Desktop assistance within scope may then complete the step. Record its outcome even when it succeeds.
 
 | Need | First lookup |
@@ -47,7 +49,7 @@ Use `mcb_policy` or local `/mcb policy` for current save/server intent. Default 
 
 ## Maintenance without unnecessary restarts
 
-Use `mcb_backend_status` and `mcb_backend_restart` for compatible worker, catalog and guide updates, preserving the frontend and chat binding. Stable frontend, startup-instruction or dependency changes require an MCP reconnect; Java changes require a normal restart of the selected client. Follow [maintenance](maintenance.md#perform-and-verify-a-worker-hot-restart) for the guarded procedure and actual host-rediscovery checks.
+Use `mcb_backend` with `status` and `restart` for worker reloads. The `legacy` equivalents are `mcb_backend_status` and `mcb_backend_restart`. Reconnect MCP for frontend or dependency changes. Restart the selected client for Java changes. See [maintenance](maintenance.md).
 
 Editing a checkout does not update the installed runtime. Respect deployment, restart and packaging limits; do not restart Codex or change global settings as a routine workaround. Preserve pending orders, unresolved effects and session/world guards without replay. Dialogue-helper changes use its supported stop/start lifecycle.
 

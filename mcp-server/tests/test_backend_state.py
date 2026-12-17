@@ -133,7 +133,7 @@ async def test_failed_handoff_ack_keeps_old_worker_alive(supervisor, monkeypatch
 
 
 @pytest.mark.parametrize("kind", ["cancel", "exception"])
-@pytest.mark.parametrize("compatibility", [False, True])
+@pytest.mark.parametrize("compatibility", [False, True, "compact"])
 async def test_process_cancellation_and_exception_records_survive_reload(tmp_path, kind, games, compatibility):
     from minecraft_codex_bridge.backend_supervisor import Supervisor
     from test_backend_supervisor import copy_package
@@ -151,7 +151,12 @@ async def test_process_cancellation_and_exception_records_survive_reload(tmp_pat
     try:
         assert (await supervisor.change_connection(bind_args(supervisor, games[0])))['ok']
         direct = deepcopy(args)
-        if compatibility:
+        if compatibility == "compact":
+            from minecraft_codex_bridge.backend_transport import fingerprint
+            b = supervisor.connection
+            args = {"name": "mcb_call", "arguments": {"tool": direct["name"], "args": direct["arguments"]},
+                    "compact": [b["conversationId"], b["bindingId"], b["generation"], fingerprint(supervisor.contract)]}
+        elif compatibility:
             catalog = await supervisor.call('call_tool', {'name': 'mcb_help', 'arguments': {'topic': 'tools', 'tool': 'mcb_chat'}})
             guards = catalog['structuredContent']['data']['invocation']['callGuards']
             args = {'name': 'mcb_sequence', 'arguments': {**guards,

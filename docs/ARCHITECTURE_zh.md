@@ -4,6 +4,12 @@
 
 本文件供人工阅读，Agent 读取英文主文件。BridgeNH 只暴露一个 MCP 服务：固定前端持有连接，私有 worker 执行业务代码，通过带认证的本机 HTTP 连接 Forge 模组。操作保持可组合；具体机器布局、配方及整条产线计划属于任务，不固化为专用工具。
 
+## 工具目录与调用边界
+
+`compact_protocol.py` 固定核心工具和目标路由。`frontend.py` 只声明轻量参数并附带绑定与目录校验。`catalog/usage.py` 提供用途分组，`catalog/capabilities.py` 按实际策略投影二级操作与参数，`guides.py` 用同一能力 ID 链接说明和恢复入口。`application/compact.py` 在执行前还原为原业务名，共用校验、取消、订单与防重放流程。修改二级工具无需改变核心列表。
+
+`application/references.py` 保存短期观察，`ReferenceGuard` 在客户端线程核对世界和目标。`OperationPolicyRules` 保留最终裁决权。`application/receipts.py` 提取操作结果，`application/audit.py` 将普通记录交给有界后台队列，错误和恢复证据同步写入独立的 SQLite 保留区。每类最多保留 256 条，每条压缩后最多 256 KiB。
+
 ## Python 包
 
 以下路径相对 `mcp-server/src/minecraft_codex_bridge/`。

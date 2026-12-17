@@ -28,7 +28,7 @@ def bind_fixture(worker, tmp_path):
 
 async def test_real_mcp_can_discover_added_changed_removed_tool_without_listing_again(conversation, games):
     first, second, _ = games
-    async with create_connected_server_and_client_session(make_frontend(conversation)) as session:
+    async with create_connected_server_and_client_session(make_frontend(conversation, mode="legacy")) as session:
         initial_tools = {t.name for t in (await session.list_tools()).tools}
         assert 'mcb_fixture_window' not in initial_tools
         unbound = await session.call_tool('mcb_help', {'topic': 'tools', 'query': 'mcb_window'})

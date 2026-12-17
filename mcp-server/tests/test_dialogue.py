@@ -636,3 +636,29 @@ async def test_helper_does_not_replay_host_accepted_input_after_receipt_connecti
     assert not stop_path(path, mailbox.lease).exists()
     assert [item["id"] for item in host.sent] == [incoming["id"]]
     assert mailbox.actions == ["bind", "poll", "receipt", "receipt", "status", "poll", "close"]
+
+
+def test_heartbeat_windows_sharing_conflict_is_bounded(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    write_state(path, {"status": "previous"})
+    replace = Path.replace
+    attempts = []
+    delays = []
+
+    def conflict(temporary, target):
+        attempts.append(target)
+        if len(attempts) == 3:
+            return replace(temporary, target)
+        error = PermissionError()
+        error.winerror = 5
+        raise error
+
+    monkeypatch.setattr(Path, "replace", conflict)
+    monkeypatch.setattr(time, "sleep", delays.append)
+    write_state(path, {"status": "running"})
+    assert attempts == [path] * 3 and len(delays) == 2
+    assert read_state(path) == {"status": "running"}
+    with pytest.raises(PermissionError):
+        write_state(path, {"status": "failed"})
+    assert attempts == [path] * 7 and len(delays) == 5
+    assert read_state(path) == {"status": "running"}

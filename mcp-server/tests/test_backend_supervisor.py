@@ -97,7 +97,7 @@ async def test_worker_start_and_reload_accept_windows_short_snapshot_path(tmp_pa
 async def test_two_reloads_same_mcp_session_and_frontend_new_code_new_worker(supervisor):
     original = supervisor.status()
     pids = {original["workerPid"]}
-    async with create_connected_server_and_client_session(make_frontend(supervisor), raise_exceptions=True) as session:
+    async with create_connected_server_and_client_session(make_frontend(supervisor, mode="legacy"), raise_exceptions=True) as session:
         initialized = await session.initialize()
         tools = await session.list_tools()
         assert initialized.serverInfo.name == "minecraft-codex-bridge"
@@ -310,7 +310,7 @@ def test_wire_rejects_ambiguous_or_incomplete_json(raw):
 
 
 async def test_real_stdio_entrypoint_reload_and_continue_without_business_imports_in_parent(tmp_path):
-    environment = isolated_environment(tmp_path)
+    environment = {**isolated_environment(tmp_path), "MCB_TOOL_MODE": "legacy"}
     # The normal run.py entry is exercised, not an additional MCP registration or desktop hook.
     params = StdioServerParameters(command=sys.executable, args=[str(PACKAGE.parents[1] / "run.py")], env=environment)
     async with stdio_client(params) as (read, write):

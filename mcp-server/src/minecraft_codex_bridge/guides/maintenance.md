@@ -1,6 +1,10 @@
 # BridgeNH maintenance and tool discovery
 
-Read offline with `mcb_help({"topic":"maintenance"})`. Use [capabilities](capabilities.md) to find a tool, then its live schema.
+## Default catalog and worker reload
+
+`compact` exposes 16 tools and `mcb_compaction_cursor`. Start with `mcb_help()`, request a topic index, then read the relevant `section`. `topic="tools"` consults the current policy when bound and returns an unfiltered directory when unbound. Page with `nextOffset`. Refresh after a policy or catalog change. Use `mcb_observe` for read-only tools and `mcb_call` for other business operations. The frontend supplies binding and catalog guards.
+
+Read the generation with `mcb_backend(action="status",detail="full")`. Reload with `mcb_backend(action="restart",expectedGeneration=...,requestId=...,detail="full")`. Refresh affected schemas and check the actual operation. Secondary changes need no host list refresh. Reconnecting the frontend clears the binding. Reloading the worker expires short references. The direct tool names below apply to `MCB_TOOL_MODE=legacy`. Only the legacy compatibility call needs explicit guard fields.
 
 ## What can reload
 

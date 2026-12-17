@@ -75,7 +75,7 @@ async def test_same_mcp_binding_reloads_frozen_code_and_resumes_open_queue_only_
     try:
         await supervisor.start()
         assert supervisor.state == "running"
-        async with create_connected_server_and_client_session(make_frontend(supervisor), raise_exceptions=True) as session:
+        async with create_connected_server_and_client_session(make_frontend(supervisor, mode="legacy"), raise_exceptions=True) as session:
             bound = ok(await session.call_tool("mcb_connection", {"action": "bind", "prismRoot": str(tmp_path),
                 "instanceName": instance.name, "expectedConversationId": "chat-one", "expectedBindingGeneration": 0,
                 "requestId": "bind-chain-fixture"}))

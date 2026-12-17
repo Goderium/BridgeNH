@@ -23,8 +23,13 @@ async def test_declared_first_snapshot_serves_entry_without_losing_native_or_fin
     assert data["status"] == "completed" and data["acknowledgedActions"] == 1
     assert data["steps"][0]["observation"]["values"]["player.flying"] is True
     operations = [call["operation"] for call in state["calls"]]
-    assert operations.count("client.snapshot") == (1 if guarded else 3)
-    assert operations.count("bridge.health") == 2 and state["actions"] == 1
+    # A guarded write supplies BEFORE only. Its terminal check is a fresh
+    # client snapshot, while a legacy workflow still needs full discovery.
+    if guarded:
+        assert operations == ["bridge.health", "client.snapshot", "player.hotbar", "client.snapshot"]
+    else:
+        assert operations.count("client.snapshot") == 3 and operations.count("bridge.health") == 2
+    assert state["actions"] == 1
     assert operations.index("client.snapshot") < operations.index("player.hotbar")
     assert data["steps"][1]["observation"]["values"]["serverConfirmed"] is False
 
@@ -59,7 +64,8 @@ async def test_unprotected_entry_keeps_guard_before_establishing_takeover(guarde
     assert result.structuredContent["data"]["status"] == "completed"
     operations = [call["operation"] for call in state["calls"]]
     assert operations[:3] == ["bridge.health", "client.snapshot", "client.background"]
-    assert operations.count("client.snapshot") == 2 and operations.count("client.background") == 1
+    assert operations == ["bridge.health", "client.snapshot", "client.background", "client.snapshot",
+                          "player.hotbar", "client.snapshot"]
     assert state["background"] == PROTECTED and state["actions"] == 1
 
 
@@ -88,7 +94,7 @@ async def test_first_advertised_context_rpc_serves_entry_with_its_own_live_guard
     assert result.structuredContent["data"]["status"] == "completed"
     operations = [call["operation"] for call in state["calls"]]
     assert operations[:2] == ["bridge.health", "inventory.inspect" if first["kind"] == "read" else "player.hotbar"]
-    assert operations.count("client.snapshot") == 0
+    assert operations[2:] == ([] if first["kind"] == "read" else ["client.snapshot"])
 
 
 async def test_read_only_first_snapshot_still_checks_expected_world_without_takeover(guarded_bridge):

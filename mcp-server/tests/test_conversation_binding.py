@@ -106,7 +106,7 @@ async def test_new_connection_ignores_all_default_target_settings_and_makes_no_g
     instance = Supervisor(copy_package(tmp_path), environment=env, snapshot_directory=tmp_path)
     await instance.start()
     try:
-        async with create_connected_server_and_client_session(make_frontend(instance)) as session:
+        async with create_connected_server_and_client_session(make_frontend(instance, mode="legacy")) as session:
             status = (await session.call_tool('mcb_connection', {})).structuredContent['data']
             assert not status['bound'] and not status['defaultBinding'] and status['instancePath'] is None
             clients = (await session.call_tool('mcb_clients', {})).structuredContent['data']['clients']
@@ -127,7 +127,7 @@ async def test_new_connection_ignores_all_default_target_settings_and_makes_no_g
 
 async def test_one_mcp_session_binds_switches_unbinds_and_preserves_hot_reload_binding(conversation, games):
     first, second, config = games
-    async with create_connected_server_and_client_session(make_frontend(conversation)) as session:
+    async with create_connected_server_and_client_session(make_frontend(conversation, mode="legacy")) as session:
         args = bind_args(conversation, first)
         args.pop('clientId')
         args.update(prismRoot=str(first.path.parent.parent), instanceName=first.path.name)
@@ -198,7 +198,7 @@ async def test_failed_new_target_keeps_old_worker_and_binding_without_fallback(c
 async def test_same_instance_name_in_another_prism_directory_selects_only_that_directory(conversation, games, tmp_path):
     other = Game(tmp_path / 'another Prism/instances/first')
     try:
-        async with create_connected_server_and_client_session(make_frontend(conversation)) as session:
+        async with create_connected_server_and_client_session(make_frontend(conversation, mode="legacy")) as session:
             root = str(other.path.parent.parent)
             listed = (await session.call_tool('mcb_clients', {'prismRoot': root})).structuredContent['data']['clients']
             assert len(listed) == 1 and listed[0]['instancePath'] == str(other.path)
@@ -218,7 +218,7 @@ async def test_missing_ambiguous_and_incomplete_named_selectors_preserve_current
     first, second, _ = games
     assert (await conversation.change_connection(bind_args(conversation, first)))['ok']
     original = deepcopy(conversation.connection)
-    async with create_connected_server_and_client_session(make_frontend(conversation)) as session:
+    async with create_connected_server_and_client_session(make_frontend(conversation, mode="legacy")) as session:
         args = {'action': 'bind', 'prismRoot': str(first.path.parent.parent), 'instanceName': 'missing',
                 'expectedConversationId': 'chat-one', 'expectedBindingGeneration': 1, 'requestId': 'missing-name'}
         missing = await session.call_tool('mcb_connection', args)

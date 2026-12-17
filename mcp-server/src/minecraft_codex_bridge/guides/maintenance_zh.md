@@ -1,6 +1,10 @@
 # BridgeNH 维护与工具发现指南
 
-`mcb_help({"topic":"maintenance"})` 可离线读取本指南。先用[能力索引](capabilities_zh.md)选择工具，再查询实时 schema。
+## 默认工具目录与热重启
+
+`compact` 启动时固定提供 16 个工具和 `mcb_compaction_cursor`。`mcb_help()` 给出操作入口，主题查询返回目录，再按 `section` 读取正文。`topic="tools"` 在绑定后读取当前策略，未绑定时提供未筛选目录。按 `nextOffset` 翻页，策略或目录改变后重新查询。只读工具可通过 `mcb_observe` 调用，其他业务工具使用 `mcb_call`。前端自动校验绑定与目录版本。
+
+用 `mcb_backend(action="status",detail="full")` 获取代次。用 `mcb_backend(action="restart",expectedGeneration=...,requestId=...,detail="full")` 热重启。重载后重新读取受影响的 schema，核对实际工具调用。二级目录变化无需刷新宿主工具列表。重连前端会清空绑定，重载 worker 会使短引用失效。以下旧工具名用于 `MCB_TOOL_MODE=legacy`，其中的手填校验字段仅适用于旧兼容入口。
 
 ## 哪些修改可以热重载
 

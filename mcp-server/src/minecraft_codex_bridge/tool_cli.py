@@ -19,7 +19,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 async def call_stdio(options, arguments):
     started = time.perf_counter()
-    environment = {**os.environ, **({"MCB_RUNTIME_FILE": options.runtime} if options.runtime else {}), "PYTHONUTF8": "1"}
+    environment = {**os.environ, **({"MCB_RUNTIME_FILE": options.runtime} if options.runtime else {}), "PYTHONUTF8": "1", "MCB_TOOL_MODE": "legacy"}
     parameters = StdioServerParameters(
         command=sys.executable,
         args=["-m", "minecraft_codex_bridge"],

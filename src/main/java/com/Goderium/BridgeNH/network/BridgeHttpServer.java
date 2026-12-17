@@ -159,10 +159,15 @@ public class BridgeHttpServer {
                 try { args = request.has("args") ? request.getAsJsonObject("args") : new JsonObject(); }
                 catch (RuntimeException error) { throw new BridgeException("invalid_request", "args must be an object."); }
                 if (operation.length() > 80 || args == null) throw new BridgeException("invalid_request", "operation is too long or args is not an object.");
+                if (request.has("referenceGuard") && !request.get("referenceGuard").isJsonObject())
+                    throw new BridgeException("invalid_request", "referenceGuard must be an object.");
                 GameQueue.Control control = registry.register(id, operation);
                 current.set(control);
                 if (expired.get()) control.cancelBeforeExecution();
-                args = request.has("expectedEmergencyReleaseCount")
+                args = request.has("referenceGuard")
+                        ? bridge.prepareOperation(operation, args, control, JsonData.nonnegativeLong(request, "expectedEmergencyReleaseCount"),
+                                request.getAsJsonObject("referenceGuard"))
+                        : request.has("expectedEmergencyReleaseCount")
                         ? bridge.prepareOperation(operation, args, control, JsonData.nonnegativeLong(request, "expectedEmergencyReleaseCount"))
                         : bridge.prepareOperation(operation, args, control);
                 if (PlayerNavigation.OPERATION.equals(operation) || "player.remote_walk".equals(operation)) {

@@ -1,14 +1,14 @@
 # BridgeNH tool capability index
 
-Read offline with `mcb_help({"topic":"capabilities"})`. This index covers all public tools shipped with this revision, including the four frontend management tools. It explains what to choose and what still needs verification. A listed tool is not a promise that every client, server, mod version or permission level supports it.
+See [quick start](compact.md) for the default `compact` entrypoints. The tables use canonical tool names, also exposed directly in `legacy`. Availability depends on the client, server and permissions.
 
 ## Find a feature before reading source
 
 1. Choose the relevant group below. Read [overview](overview.md) for binding and policy, [operations](operations.md) for machine/inventory workflows, [NEI](nei.md), [AE2](ae.md), [testing](testing.md), or [maintenance](maintenance.md) for the detailed boundary.
 2. Query the loaded worker catalog by a tool-name fragment: `mcb_help({"topic":"tools","query":"bookmark","limit":20})`. Query matching is against names, not natural-language descriptions. For exact arguments and the complete description use `mcb_help({"topic":"tools","tool":"mcb_nei_bookmark_action"})`.
-3. Continue catalog pages only with the returned `nextOffset` and `catalogFingerprint` as `expectedCatalogFingerprint`. Summary descriptions may be truncated; the exact-tool query returns the complete schema. Re-read after a reload.
-4. `mcb_backend_status`, `mcb_backend_restart`, `mcb_clients` and `mcb_connection` belong to the frontend. Use their host-advertised direct schemas; the worker's `topic="tools"` does not list them. A worker-catalog `UNKNOWN_TOOL` for one of these does not mean the management tool is absent.
-5. For game operations, confirm the explicit client binding and current `mcb_health` capability/policy. Read relevant current identities and coverage. If the host retains an old tool list, follow the guarded compatibility-call procedure in [maintenance](maintenance.md#discover-and-call-current-tools). Only inspect version-matched source when the guides, live schema and native observations leave a specific question unresolved.
+3. Page with `nextOffset`. Refresh after a client, policy or catalog change. Exact queries return arguments and limits. Read the corresponding guidance with `mcb_help(capability=...)`.
+4. `mcb_clients`, `mcb_connection` and `mcb_backend` run directly on the frontend. `mcb_backend_status` and `mcb_backend_restart` map to the `status` and `restart` actions of `mcb_backend`.
+5. Check the current binding, policy and target. Use `mcb_observe(tool=...,args=...)` for reads and `mcb_call(tool=...,args=...)` for other operations. Prefer native batch goals. See [maintenance](maintenance.md) for legacy calls and catalog changes.
 
 Read-only tools can still require a live session, supported server bridge or higher observation permission. Control calls normally establish background protection; reads preserve the player's control choice. Unknown effects require reconciliation, not replay.
 

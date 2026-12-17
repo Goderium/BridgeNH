@@ -2,6 +2,8 @@
 
 [English](README.md) | [简体中文](README_zh.md)
 
+The default `compact` mode exposes 16 tools and a separate context compaction hook. Start with `mcb_help()`. Read guides by `topic` and `section`. Query `mcb_help(topic="tools")` for operations under the current policy. Existing workflows can set `MCB_TOOL_MODE=legacy` in the MCP server environment.
+
 BridgeNH connects MCP clients to a local Minecraft 1.7.10 / GT New Horizons client.
 
 Python 3.11 or newer is required. The companion BridgeNH Forge mod must be

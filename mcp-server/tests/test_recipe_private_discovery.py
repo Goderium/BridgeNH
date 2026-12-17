@@ -183,4 +183,5 @@ async def test_recipe_helper_before_preflight_retains_ordinary_discovery(guarded
     await task.workflow("first", [action()])
     await task.workflow("next", [action("again")])
     assert task._workflow_discovery is None and not task._workflow_background_required
-    assert operations(state).count("bridge.health") == 4 and state["actions"] == 2
+    assert operations(state) == ["bridge.health", "player.hotbar", "client.snapshot"] * 2
+    assert state["actions"] == 2

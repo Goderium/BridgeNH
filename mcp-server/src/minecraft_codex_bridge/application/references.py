@@ -1,0 +1,112 @@
+"""Opaque, expiring observations. The client checks guards on its owning thread."""
+from collections import OrderedDict
+from dataclasses import dataclass
+from secrets import token_urlsafe
+from time import monotonic
+
+from ..bridge import BridgeError
+
+
+def stale(reason):
+    raise BridgeError("stale_reference", reason, outcome_unknown=False, replayAllowed=False)
+
+
+@dataclass(frozen=True)
+class Context:
+    binding: tuple
+    session: str
+    world: str
+    dimension: int
+    epoch: int
+    policy: int
+    release: int
+
+    @classmethod
+    def from_health(cls, binding, h):
+        session = h.get("sessionId")
+        world = (h.get("lifecycleTarget") or {}).get("expectedWorld")
+        dimension = ((h.get("readiness") or {}).get("world") or {}).get("dimension")
+        epoch = h.get("referenceEpoch")
+        revision = (h.get("operationPolicy") or {}).get("revision")
+        release = (h.get("background") or {}).get("emergencyReleaseCount")
+        if binding and session and world and all(type(i) is int for i in (dimension, epoch, revision, release)):
+            return cls(tuple(binding), session, world, dimension, epoch, revision, release)
+
+
+class References:
+    def __init__(self):
+        self.current = None
+        self.entries = OrderedDict()
+
+    def observe(self, binding, health):
+        context = Context.from_health(binding, health)
+        if context != self.current:
+            self.entries.clear()
+            self.current = context
+
+    def issue(self, kind, data):
+        if self.current is None:
+            return None
+        ref = token_urlsafe(10)
+        self.entries[ref] = (monotonic() + 90, kind, data)
+        if len(self.entries) > 512:
+            self.entries.popitem(last=False)
+        return ref
+
+    def resolve(self, refs, binding, spec, args):
+        ctx = self.current
+        if not ctx or tuple(binding) != ctx.binding:
+            stale("Observe the selected client again.")
+        guard = {"session": ctx.session, "epoch": ctx.epoch, "policyRev": ctx.policy,
+                 "operation": spec.operation, "dimension": ctx.dimension, "release": ctx.release}
+        fields = spec.schema.get("properties", {})
+
+        def merge(obj, key, value):
+            if key in obj and obj[key] != value:
+                stale("Conflicting " + key + " for this observation.")
+            obj[key] = value
+
+        for kind, ref in refs.items():
+            record = self.entries.get(ref)
+            if not record or record[0] <= monotonic() or record[1] != kind:
+                stale("Unknown, expired or mismatched reference.")
+            if not spec.operation:
+                stale("Use a native operation for this reference.")
+            value = record[2]
+            if kind == "targetRef":
+                if not all(k in fields for k in ("x", "y", "z")):
+                    stale("Operation has no block coordinates.")
+                guard["block"] = value
+                for k in ("x", "y", "z", "registryName", "metadata"):
+                    if k in fields:
+                        merge(args, k, value[k])
+            if "screenId" in value:
+                if not ({"screenId", "windowId"} & fields.keys() or spec.operation in ("gui.inspect", "gui.close")):
+                    stale("Operation does not accept a GUI reference.")
+                for key in ("screenId", "windowId"):
+                    if key in value:
+                        merge(guard, key, value[key])
+                        if key in fields:
+                            merge(args, key, value[key])
+            if kind == "stackRef":
+                if "windowId" in value:
+                    if "slot" not in fields or "windowId" not in fields:
+                        stale("Container references require a window slot.")
+                    slot = "slot"
+                elif spec.operation == "player.hotbar":
+                    slot = "slot"
+                elif "playerSlot" in fields:
+                    slot = "playerSlot"
+                elif "hotbarSlot" in fields:
+                    slot = "hotbarSlot"
+                else:
+                    stale("Player stack requires a player slot.")
+                merge(args, slot, value["slot"])
+                guard.update(slot=value["slot"], item=value["item"])
+                if spec.operation == "gui.chest_transfer":
+                    for key in ("registryName", "metadata", "count"):
+                        merge(args, key, value["item"][key])
+        for key, val in (("expectedSessionId", ctx.session), ("expectedWorld", ctx.world), ("dimension", ctx.dimension)):
+            if key in fields:
+                merge(args, key, val)
+        return guard

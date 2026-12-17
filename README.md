@@ -38,4 +38,6 @@ Agent rules, including documentation language, are in [AGENTS.md](AGENTS.md). Th
 
 Capture, compare and query quests, manuals and recipes with the [execution database](mcp-server/src/minecraft_codex_bridge/guides/packdata.md). Use the [production planner](mcp-server/src/minecraft_codex_bridge/guides/planner.md) to turn a target quantity, available machines and stock into an ordered material and capacity plan.
 
-Find every public tool in the [capability index](mcp-server/src/minecraft_codex_bridge/guides/capabilities.md), also available offline with `mcb_help({"topic":"capabilities"})`. The [maintenance guide](mcp-server/src/minecraft_codex_bridge/guides/maintenance.md), `mcb_help({"topic":"maintenance"})`, explains hot restart, tool-directory refresh and reconnection. Query `mcb_help({"topic":"tools","tool":"mcb_nei_bookmark_action"})` for an exact current worker-tool schema.
+The default `compact` mode exposes 16 tools and a separate context compaction hook. Start with `mcb_help()`. Read guides by `topic` and `section`. Query `mcb_help(topic="tools")` for operations under the current policy. Existing workflows can set `MCB_TOOL_MODE=legacy` in the MCP server environment.
+
+The [capability index](mcp-server/src/minecraft_codex_bridge/guides/capabilities.md) lists operations by canonical tool name. See [maintenance](mcp-server/src/minecraft_codex_bridge/guides/maintenance.md) for worker reloads, catalog updates and reconnection.

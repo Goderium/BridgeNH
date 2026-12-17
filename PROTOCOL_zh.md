@@ -4,6 +4,18 @@
 
 本文件供人工理解和审核说明性约束。Agent 读取英文协议；实际 operation、字段、schema 和调用示例保留[英文主协议](PROTOCOL.md)及源码定义，不另造中文接口。目标为 Minecraft 1.7.10 Forge / GT New Horizons。
 
+## MCP 入口与回执
+
+默认 `MCB_TOOL_MODE=compact`。直接管理入口为 `mcb_clients`、`mcb_connection` 和 `mcb_backend`。其余固定入口为 `mcb_policy`、`mcb_help`、`mcb_state`、`mcb_observe`、`mcb_move`、`mcb_interact`、`mcb_gui`、`mcb_inventory`、`mcb_nei`、`mcb_ae`、`mcb_dialogue`、`mcb_task` 和 `mcb_call`。`mcb_compaction_cursor` 保持独立。`legacy` 显式公开原工具目录和原回执。下文沿用业务原名。
+
+`mcb_help()` 返回快速入门。指定 `topic` 获取索引，按 `section` 读取正文。`topic="tools"` 按当前策略列出操作，未绑定时标记 `unfiltered`。指定 `tool` 或目标的 `tool` 与 `op` 获取原参数 schema 与限制，指定 `capability` 获取说明。使用 `nextOffset` 续页。绑定、策略或目录改变后重新查询。
+
+目标入口通过 `op` 选择动作，`args` 携带原参数。二级调用通过 `mcb_observe`（限只读）或 `mcb_call` 传入 `tool` 和 `args`。前端随请求传递对话、绑定代次与目录指纹。管理工具和钩子直接调用。旧式 `mcb_sequence.call` 仅在 `legacy` 中使用。
+
+`targetRef`、`windowRef` 和 `stackRef` 与 `args` 同级。引用限于当前绑定、会话、世界、维度、策略修订及交还控制权代次，最长 90 秒，单个 worker 保存最近 512 项。仅对具备完整身份的无标签物品栈签发物品引用。`bridge.health.referenceEpoch` 跟踪客户端世界对象变化。客户端在原有 `/v1/call` 队列内检查可选 `referenceGuard` 的上下文与目标。收到 `stale_reference` 时重新观察。
+
+`detail="full"` 或 `debug=true` 请求完整业务结果。`mcb_state(op="receipt",receiptId=...)` 读取同对话和客户端留存的详情。过大的记录可能仅保留摘要、恢复标识及哈希。普通日志和知识提炼异步执行。错误、部分完成、未知效果与订单记录在返回前写入本地。`auditUnavailable` 表示留存失败。`playerHandoff` 和 `policyChange` 随发现变化的调用返回。效果未知时按原标识核对，禁止自动重放。
+
 ## 传输、取消与绑定
 
 本机 HTTP 绑定 127.0.0.1，默认端口 25671，可配置。POST /v1/call 使用 JSON 与 Bearer 会话令牌，请求包含 requestId、operation、args；响应保留 requestId，成功提供 data，失败提供 error.code/message。所有接触游戏的读取/动作都在所属游戏线程执行，请求、队列、返回、时长和扫描体积均有界。不得记录令牌或写入 MCP 标准输出。

@@ -48,6 +48,18 @@ CONTEXT_ACTIONS = frozenset({"survival.storage_open", "survival.storage_move", "
 _OWNED_REPLACEMENT_STAGES = frozenset({"prepare", "before_dig", "attack_plan", "move_before_dig",
     "await_move_before_dig", "native_dig", "after_dig", "place_plan", "move_before_place",
     "await_move_before_place", "native_place", "after_place", "final_observation", "completed"})
+_REFERENCE: ContextVar[dict | None] = ContextVar("mcb_reference", default=None)
+
+
+@contextmanager
+def reference_scope(guard):
+    token = _REFERENCE.set(guard)
+    try:
+        yield
+    finally:
+        _REFERENCE.reset(token)
+
+
 _REQUEST_CONTEXT: ContextVar[dict[str, Any] | None] = ContextVar("bridge_request_context", default=None)
 _CAPABILITY_SCOPE: ContextVar[dict[str, Any] | None] = ContextVar("bridge_capability_scope", default=None)
 
@@ -363,6 +375,13 @@ class BridgeClient:
             request = {"requestId": request_id, "operation": operation, "args": args}
             if operation not in READ_OPERATIONS and credentials in release_counts:
                 request["expectedEmergencyReleaseCount"] = release_counts[credentials]
+            guard = _REFERENCE.get()
+            if guard is not None:
+                if credentials.session_id != guard["session"]:
+                    raise BridgeError("stale_reference", "The referenced client session changed.", outcome_unknown=False)
+                if operation != "bridge.health":
+                    request["referenceGuard"] = guard
+                    request["expectedEmergencyReleaseCount"] = guard["release"]
             if context_request is not None:
                 request["includeContext"] = context_request
             body = json.dumps(
@@ -454,6 +473,16 @@ class BridgeClient:
                         session = credentials.session_id or data.get("sessionId")
                         if count and isinstance(session, str) and session:
                             scope["playerHandoff"] = (session, count)
+                if scope is not None and operation == "bridge.health":
+                    health = scope["observedHealth"] = envelope["data"]
+                    if guard and (health.get("referenceEpoch") != guard["epoch"]
+                                  or (health.get("operationPolicy") or {}).get("revision") != guard["policyRev"]):
+                        raise BridgeError("stale_reference", "World or policy changed. Observe again.", outcome_unknown=False)
+                    if guard and release_counts.get(credentials) != guard["release"]:
+                        raise BridgeError("stale_reference", "Player control changed. Observe again.", outcome_unknown=False)
+                    check = scope.pop("checkPolicy", None)
+                    if check is not None:
+                        check(health)
                 if context_request is not None:
                     context = envelope["context"]
                     if not isinstance(context, dict) or set(context) != {"version", "operation", "phase", "snapshot"} \
@@ -552,6 +581,9 @@ class BridgeClient:
         from .operation_policy import machine_result, route
         original_operation = operation
         operation, args = route(operation, args, health, guarded=_REQUEST_CONTEXT.get() is not None)
+        guarded = _REFERENCE.get()
+        if guarded and original_operation == guarded["operation"] and operation != original_operation:
+            raise BridgeError("stale_reference", "This observation cannot guard a different route.", outcome_unknown=False)
         capabilities = health.get("capabilities")
         if isinstance(capabilities, list) and all(isinstance(item, str) for item in capabilities):
             supported = operation in capabilities

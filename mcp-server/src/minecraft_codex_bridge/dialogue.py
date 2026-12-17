@@ -81,7 +81,16 @@ def read_state(path):
 def write_state(path, state):
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(state, ensure_ascii=False), encoding="utf8")
-    temporary.replace(path)
+    # On Windows a reader can briefly deny DELETE sharing on the heartbeat.
+    # Retry only this local rename under the relay lock, never a delivered message.
+    for delay in (0.005, 0.010, 0.020, None):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError as exc:
+            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
 
 
 @contextmanager

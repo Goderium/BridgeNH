@@ -9,6 +9,12 @@ owns business code and talks to the Forge mod over authenticated localhost HTTP.
 Operations remain composable. Machine-specific layouts, recipes and complete
 production plans belong to task scripts, not permanent tool handlers.
 
+## Catalog and invocation boundaries
+
+`compact_protocol.py` defines fixed entrypoints and goal routes. `frontend.py` advertises thin envelopes and supplies binding and catalog guards. `catalog/usage.py` groups operations by purpose. `catalog/capabilities.py` projects secondary operations and arguments under the live policy. `guides.py` links guidance and recovery by capability ID. `application/compact.py` resolves canonical names before execution so both modes share validation, cancellation, order and replay handling. Secondary changes leave the fixed list intact.
+
+`application/references.py` holds short-lived observations. `ReferenceGuard` checks the world and target on the client thread. `OperationPolicyRules` retains final authority. `application/receipts.py` selects effect evidence. `application/audit.py` queues routine records and synchronously writes errors and recovery evidence to separate SQLite retention classes. Each class holds up to 256 records of up to 256 KiB compressed each.
+
 ## Python package
 
 Paths below are relative to `mcp-server/src/minecraft_codex_bridge/`.

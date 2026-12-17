@@ -31,8 +31,17 @@ class Adapter:
         self.action_chain = ActionChain()
         self.ae_order_records = {}
         self.last_player_handoff = None
+        self.audit = None
+        self.last_health = None
         self.knowledge = KnowledgeStore(getattr(getattr(client, "configuration", None), "environ", None))
         self.run_log = RunLog(getattr(client, "configuration", None))
+
+    def observe_handoff(self, handoff):
+        previous = self.last_player_handoff
+        if handoff and (previous is None or handoff[0] != previous[0] or handoff[1] > previous[1]):
+            self.last_player_handoff = handoff
+            return {"sessionId": handoff[0], "emergencyReleaseCount": handoff[1],
+                    "message": "The player used the emergency release. Normally stop the current input sequence and reassess the task before issuing further controls."}
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> types.CallToolResult:
         if name == "mcb_compaction_cursor":
@@ -40,19 +49,24 @@ class Adapter:
             return await self._call_tool(name, arguments)
         knowledge = None
         with timing_scope() as timing, capability_scope() as scope, capture_scope(name, arguments) as captured:
+            if self.audit is not None and name in ("mcb_blueprint_build", "mcb_recipe_once", "mcb_nei_item_action", "mcb_approach"):
+                from ..catalog.capabilities import require_allowed
+                scope["checkPolicy"] = lambda health: require_allowed(TOOL_BY_NAME[name], arguments, health)
             result = await self._call_tool(name, arguments)
-            handoff = scope.get("playerHandoff")
-            previous = self.last_player_handoff
-            if handoff and (previous is None or handoff[0] != previous[0] or handoff[1] > previous[1]):
-                self.last_player_handoff = handoff
-                result.structuredContent = {**result.structuredContent, "playerHandoff": {
-                    "sessionId": handoff[0], "emergencyReleaseCount": handoff[1],
-                    "message": "The player used the emergency release. Normally stop the current input sequence and reassess the task before issuing further controls.",
-                }}
+            handoff = self.observe_handoff(scope.get("playerHandoff"))
+            if handoff:
+                result.structuredContent = {**result.structuredContent, "playerHandoff": handoff}
             spec = TOOL_BY_NAME.get(name)
             feedback = explain_feedback(name, result.structuredContent, read_only=spec is None or spec.read_only)
             if feedback is not None:
                 result.structuredContent = {**result.structuredContent, "feedback": feedback}
+            if self.audit is not None:
+                self.last_health = scope.get("observedHealth")
+                report = timing.report()
+                self.audit.submit(name, captured, arguments, result.structuredContent, report,
+                                  spec is None or spec.read_only)
+                result.structuredContent = {**result.structuredContent, "mcpTiming": report}
+                return result
             if name != "mcb_knowledge":
                 try:
                     # Local persistence never extends the game deadline or changes

@@ -271,6 +271,8 @@ public class GameBridge {
     private final MachineObservationCapture machineCaptures = new MachineObservationCapture();
     private final AeOrderAdapter aeOrders = new AeOrderAdapter();
     private volatile long scanEpoch;
+    private final com.Goderium.BridgeNH.client.control.ReferenceGuard references =
+            new com.Goderium.BridgeNH.client.control.ReferenceGuard();
     // Server-thread only. Retain one actual actor cooldown across RPCs, never a world/inventory cache.
     private Object survivalCooldownServer;
     private String survivalCooldownPlayer;
@@ -439,10 +441,21 @@ public class GameBridge {
 
     public JsonObject prepareOperation(String operation, JsonObject supplied, GameQueue.Control control, long expectedReleaseCount)
             throws ExecutionException, InterruptedException {
+        return prepareOperation(operation, supplied, control, expectedReleaseCount, null);
+    }
+
+    public JsonObject prepareOperation(String operation, JsonObject supplied, GameQueue.Control control, long expectedReleaseCount,
+            JsonObject reference) throws ExecutionException, InterruptedException {
         if (!OperationPolicyRules.observesOrReleases(operation, supplied))
             control.guardExecution(() -> background.requireGeneration(expectedReleaseCount));
         return clientQueue.await(clientQueue.submit(() -> {
             Minecraft client = Minecraft.getMinecraft(); refreshServerContext(client);
+            if (reference != null) {
+                references.requireContext(reference, sessionId, policies.revision());
+                control.guardExecution(() -> references.requireContext(reference, sessionId, policies.revision()));
+                if (operation.equals(JsonData.string(reference, "operation")))
+                    com.Goderium.BridgeNH.client.control.ReferenceGuard.checkTarget(client, reference, identifyScreen(client.currentScreen));
+            }
             JsonObject args = supplied.deepCopy();
             if (remoteWalk!=null && !remoteWalk.aborted && !RequestRegistry.readOnly(operation) && !OperationPolicyRules.control(operation))
                 throw new BridgeException("busy","Stop the active remote walk before issuing another control action.");
@@ -1834,6 +1847,7 @@ public class GameBridge {
     }
 
     private void refreshServerContext(Minecraft client) {
+        references.observe(client.theWorld);
         remoteConnection=client.theWorld!=null && !client.isSingleplayer();
         IntegratedServer server = WorldLifecycle.integrated(client) ? client.getIntegratedServer() : null;
         boolean local = client.theWorld != null && client.thePlayer != null && server != null;
@@ -2252,6 +2266,7 @@ public class GameBridge {
     private JsonObject health(Minecraft client) {
         JsonObject result = new JsonObject();
         result.addProperty("protocolVersion", 1);
+        result.addProperty("referenceEpoch", references.epoch());
         result.addProperty("modVersion", Tags.VERSION);
         result.add("operationPolicy", policyStatus(client));
         result.addProperty("gameVersion", "1.7.10");

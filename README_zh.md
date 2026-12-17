@@ -38,4 +38,6 @@ Agent 约定及文档语言规则见英文 [AGENTS.md](AGENTS.md)；[中文工�
 
 任务书、指南和配方的采集、比对与检索见[执行数据库](mcp-server/src/minecraft_codex_bridge/guides/packdata_zh.md)。[产线规划器](mcp-server/src/minecraft_codex_bridge/guides/planner_zh.md)按目标数量、可用机器和库存给出工序、用料及产能计划。
 
-全部公开工具见[能力索引](mcp-server/src/minecraft_codex_bridge/guides/capabilities_zh.md)，对应离线入口为 `mcb_help({"topic":"capabilities"})`。[维护指南](mcp-server/src/minecraft_codex_bridge/guides/maintenance_zh.md)说明热重启、工具目录刷新和重连，对应 `mcb_help({"topic":"maintenance"})`。准确的当前 worker 工具 schema 可用 `mcb_help({"topic":"tools","tool":"mcb_nei_bookmark_action"})` 查询。
+默认 `compact` 模式提供 16 个常用工具和一个独立的上下文压缩钩子。`mcb_help()` 返回快速入门。按 `topic` 和 `section` 读取所需章节，用 `mcb_help(topic="tools")` 查询当前策略允许的业务操作。旧工作流可在 MCP 服务的启动环境设置 `MCB_TOOL_MODE=legacy`。
+
+[能力索引](mcp-server/src/minecraft_codex_bridge/guides/capabilities_zh.md)按原工具名列出功能。[维护指南](mcp-server/src/minecraft_codex_bridge/guides/maintenance_zh.md)说明热重启、目录更新与重连。

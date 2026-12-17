@@ -30,6 +30,7 @@ class Worker:
     def __init__(self, client):
         self.client = client
         self.adapter = Adapter(client)
+        self.compact = None
         self.adapter.action_recovery = self.recover_action
         self.mutation_seen = False
         self.uncertain = False
@@ -86,7 +87,7 @@ class Worker:
         validate_state(state, _validate)
         return {"state": state, "binding": await self.binding(), "stateFingerprint": fingerprint(state)}
 
-    def remember_unknown(self, name, arguments, result):
+    def remember_unknown(self, name, arguments, result, *, pending_receipt=False):
         record = {"tool": name, "arguments": deepcopy(arguments), "result": action_result(result)}
         if record in self.failed_actions:
             return
@@ -101,6 +102,13 @@ class Worker:
             if resolved is not None:
                 self.failed_actions.remove(resolved)
         self.failed_actions.append(record)
+        if self.compact is not None and not pending_receipt:
+            # Exceptions and cancellation bypass the normal synchronous receipt.
+            try:
+                self.compact.audit.save(name, arguments, record["result"], critical=2)
+            except Exception:
+                # Keep the existing fail-closed replay barrier until reconciliation.
+                self.uncertain = True
         movement = movement_failure(name, arguments, result)
         if movement is not None and len(self.movement_failures) < MAX_MOVEMENT_FAILURES:
             self.movement_failures.append(movement)
@@ -193,6 +201,11 @@ class Worker:
         name, arguments = params.get("name"), params.get("arguments")
         if not isinstance(name, str) or not isinstance(arguments, dict) or len(encode(params)) > MAX_REQUEST_BYTES:
             raise BackendError("BACKEND_TOOL_REQUEST_INVALID")
+        if "compact" in params and not params.get("resolved"):
+            if self.compact is None:
+                from .application.compact import Compact
+                self.compact = Compact(self, uncertain_tool_result)
+            return await self.compact.invoke(params)
         if name == "mcb_compaction_cursor":
             result = await self.adapter.call_tool(name, arguments)
             return result.model_dump(mode="json", by_alias=True, exclude_none=True)
@@ -232,7 +245,7 @@ class Worker:
             self.mutation_seen = True
         result = await self.adapter.call_tool(name, arguments)
         if tracks_game_effects and uncertain_tool_result(result.structuredContent):
-            self.remember_unknown(name, arguments, result.structuredContent)
+            self.remember_unknown(name, arguments, result.structuredContent, pending_receipt="compact" in params)
         if name == "mcb_health":
             from .action_recovery import reconciled
             result = health_result(result, self.client, {"pid": os.getpid(), "reloadMode": "supervised_worker",
@@ -286,6 +299,8 @@ async def run(source, target, client=None):
         replied = False
         try:
             with anyio.CancelScope() as scope:
+                if "compact" in request["params"]:
+                    request["params"]["resolved"] = False
                 current["scope"] = scope
                 if current.get("cancelled"):
                     scope.cancel()
@@ -299,7 +314,10 @@ async def run(source, target, client=None):
                         "outcomeUnknown": getattr(error, "outcome_unknown", False)}})
                     replied = True
                 except Exception:
-                    unknown = not local_chain_command(request["params"].get("name"), request["params"].get("arguments", {}))
+                    params = request["params"]
+                    spec = TOOL_BY_NAME.get(params.get("name"))
+                    unknown = (params.get("resolved", True) and (spec is None or not spec.read_only)
+                               and not local_chain_command(params.get("name"), params.get("arguments", {})))
                     if unknown:
                         worker.uncertain = True
                     if unknown and request["method"] == "call_tool":
@@ -310,7 +328,8 @@ async def run(source, target, client=None):
                     replied = True
             if scope.cancel_called and not replied:
                 spec = TOOL_BY_NAME.get(request["params"].get("name")) if request["method"] == "call_tool" else None
-                unknown = (request["method"] == "call_tool" and (spec is None or not spec.read_only)
+                unknown = (request["method"] == "call_tool" and request["params"].get("resolved", True)
+                           and (spec is None or not spec.read_only)
                            and not local_chain_command(request["params"].get("name"), request["params"].get("arguments", {})))
                 if unknown:
                     worker.remember_unknown(request["params"].get("name"), request["params"].get("arguments", {}),
@@ -348,6 +367,8 @@ async def run(source, target, client=None):
                 current["id"] = last_id
                 group.start_soon(execute, request)
     finally:
+        if worker.compact is not None:
+            worker.compact.audit.close()
         await client.aclose()
 
 

@@ -161,7 +161,7 @@ def http_bridge():
 async def session_for(url, tmp_path, extra_env=None, *, state=None):
     stderr = tmp_path / "mcp-stderr.log"
     import sys
-    environment = {"MCB_URL": url, "MCB_TOKEN": TOKEN, "PYTHONUTF8": "1", **(extra_env or {}),
+    environment = {"MCB_TOOL_MODE": "legacy", "MCB_URL": url, "MCB_TOKEN": TOKEN, "PYTHONUTF8": "1", **(extra_env or {}),
                    "CODEX_THREAD_ID": "stdio-fixture-chat", "LOCALAPPDATA": str(tmp_path / "local-app-data"),
                    "MCB_INSTANCE_ROOT": str(tmp_path / "no-other-instances")}
     config = tmp_path / "clients.json"

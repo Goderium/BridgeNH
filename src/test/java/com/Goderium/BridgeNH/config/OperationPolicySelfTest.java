@@ -22,6 +22,17 @@ public final class OperationPolicySelfTest {
         catch (BridgeException failure) { check(code.equals(failure.code)); }
     }
     public static int run() throws Exception {
+        com.Goderium.BridgeNH.client.control.ReferenceGuard refs = new com.Goderium.BridgeNH.client.control.ReferenceGuard();
+        Object world = new Object();
+        refs.observe(world);
+        refs.observe(world);
+        JsonObject ref = json("{session:'fixture',epoch:1,policyRev:4}");
+        refs.requireContext(ref, "fixture", 4); checks++;
+        denied(() -> refs.requireContext(ref, "other", 4), "stale_reference");
+        denied(() -> refs.requireContext(ref, "fixture", 5), "stale_reference");
+        refs.observe(null);
+        refs.observe(world);
+        denied(() -> refs.requireContext(ref, "fixture", 4), "stale_reference");
         Path folder = Files.createTempDirectory("mcb-policy-test-"), file = folder.resolve("policies.json");
         try {
             OperationPolicies p = new OperationPolicies(); p.initialize(file); p.bind("sp:actual-folder", "renamable title");

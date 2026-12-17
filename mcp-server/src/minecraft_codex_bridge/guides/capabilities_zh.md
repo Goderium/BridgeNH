@@ -1,14 +1,14 @@
 # BridgeNH 工具能力索引
 
-通过 `mcb_help({"topic":"capabilities"})` 可离线读取本索引；本索引覆盖当前版本的全部公开工具，包括四个前端管理工具。工具存在不代表所有客户端、服务器、模组版本或权限均支持执行。
+默认 `compact` 的固定入口见[快速入门](compact_zh.md)。下表按业务原名检索，`legacy` 可直接调用这些名称。实际可用性以当前客户端、服务端与权限为准。
 
 ## 功能检索与源码查阅
 
 1. 从下面的分类选工具。绑定和策略见[总览](overview_zh.md)，机器和库存流程见[操作](operations_zh.md)，另有 [NEI](nei_zh.md)、[AE2](ae_zh.md)、[测试](testing_zh.md)和[维护](maintenance_zh.md)指南。
 2. 用名称片段查询已加载目录：`mcb_help({"topic":"tools","query":"bookmark","limit":20})`。匹配的是工具名，不是自然语言描述。准确参数和完整说明使用 `mcb_help({"topic":"tools","tool":"mcb_nei_bookmark_action"})`。
-3. 翻页使用返回的 `nextOffset`，并把 `catalogFingerprint` 传为 `expectedCatalogFingerprint`。列表摘要可能截断，单工具查询返回完整 schema；重载后重新查询。
-4. `mcb_backend_status`、`mcb_backend_restart`、`mcb_clients`、`mcb_connection` 属于前端，使用宿主提供的直接调用 schema，不在 worker 的 `topic="tools"` 目录中。因此查询这些管理工具返回 `UNKNOWN_TOOL`，不等于它们不存在。
-5. 游戏操作还须核对当前对话绑定和 `mcb_health` 的实际能力/策略、当前身份与 coverage。宿主仍缓存旧工具目录时，按[维护指南](maintenance_zh.md#发现与调用当前工具)使用受保护的兼容调用。只有指南、实时 schema 和原生观察仍无法回答具体问题时，才查对应版本源码。
+3. 按 `nextOffset` 翻页，切换客户端、策略或目录后重新查询。精确查询返回参数与限制。用 `mcb_help(capability=...)` 读取对应说明。
+4. `mcb_clients`、`mcb_connection` 和 `mcb_backend` 由前端直接处理。旧入口 `mcb_backend_status`、`mcb_backend_restart` 分别对应 `mcb_backend` 的 `status` 和 `restart`。
+5. 核对当前绑定、策略及目标。只读操作用 `mcb_observe(tool=...,args=...)`，其余业务操作用 `mcb_call(tool=...,args=...)`。优先使用原生批量目标。旧版调用和目录更新见[维护指南](maintenance_zh.md)。
 
 只读不等于无需运行中的客户端、服务器桥接或观察权限。控制操作通常会建立后台保护，读取保持玩家的控制选择；未知效果先核对，不重放。
 
