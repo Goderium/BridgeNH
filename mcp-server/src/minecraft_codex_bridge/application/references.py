@@ -37,11 +37,19 @@ class References:
     def __init__(self):
         self.current = None
         self.entries = OrderedDict()
+        self.invalidated = OrderedDict()
+
+    def clear(self, reason):
+        self.invalidated.update((ref, reason) for ref in self.entries)
+        while len(self.invalidated) > 512:
+            self.invalidated.popitem(last=False)
+        self.entries.clear()
+        self.current = None
 
     def observe(self, binding, health):
         context = Context.from_health(binding, health)
         if context != self.current:
-            self.entries.clear()
+            self.clear("Binding, session, world or control changed. Observe the current target again.")
             self.current = context
 
     def issue(self, kind, data):
@@ -55,6 +63,9 @@ class References:
 
     def resolve(self, refs, binding, spec, args):
         ctx = self.current
+        for ref in refs.values():
+            if ref in self.invalidated:
+                stale(self.invalidated[ref])
         if not ctx or tuple(binding) != ctx.binding:
             stale("Observe the selected client again.")
         guard = {"session": ctx.session, "epoch": ctx.epoch, "policyRev": ctx.policy,
@@ -69,14 +80,20 @@ class References:
         for kind, ref in refs.items():
             record = self.entries.get(ref)
             if not record or record[0] <= monotonic() or record[1] != kind:
-                stale("Unknown, expired or mismatched reference.")
+                stale("Unknown, expired or mismatched reference. Refresh the target or read mcb_gui op=window.")
             if not spec.operation:
                 stale("Use a native operation for this reference.")
             value = record[2]
             if kind == "targetRef":
                 if not all(k in fields for k in ("x", "y", "z")):
                     stale("Operation has no block coordinates.")
-                guard["block"] = value
+                guard["block"] = {k: v for k, v in value.items() if k not in ("parts","terminalParts")}
+                if getattr(spec, "goal", None) in ("ae.craft", "interact.open"):
+                    options = value.get("terminalParts" if spec.goal == "ae.craft" else "parts", [])
+                    if len(options) == 1:
+                        merge(args, "part", options[0])
+                    elif "part" in args and options and args["part"] not in options:
+                        stale("Part is absent from this observation. Read observe.at again.")
                 for k in ("x", "y", "z", "registryName", "metadata"):
                     if k in fields:
                         merge(args, k, value[k])

@@ -6,7 +6,7 @@ INSTRUCTIONS = (
     "current expectedBindingGeneration and fresh requestId. Check mcb_state and mcb_policy. "
     "Use flat goals first. For writes choose a unique requestId; use that ID with task progress after loss. "
     "Prefer mcb_interact(open), inventory(deliver), nei(recipe), ae(setup/craft). "
-    "Use mcb_help(tool=...,detail=full) for secondary schemas. Pass legacy arguments inside args. "
+    "Use mcb_help(tool=...) for ops, tool + op for examples. Request detail=full only for secondary schemas. Pass legacy arguments inside args. "
     "Do not retry uncertain effects. Reconcile existing orders by ID. Respect manual release. "
     "Report required desktop input as a native interface gap."
 )
@@ -57,21 +57,70 @@ WRITE = {"requestId": ID, "defer": FLAG}
 GOALS = {
     "move": (["arrive"], {**dict.fromkeys("xyz", {"type": "number"}), **WRITE},
              "arrive: x,y,z feet via permitted tp."),
-    "interact": (["open"], {**XYZ, "stand": OBJ, **WRITE},
-                 "open: x,y,z block or targetRef; optional stand={x,y,z} feet. Arrive, use, return synced slots."),
+    "interact": (["open"], {**XYZ, "stand": OBJ, "part": OBJ, **WRITE},
+                 "open: x,y,z block or targetRef; optional stand={x,y,z} feet, part={side,registryName,metadata} for multiple faces. Arrive, use, return synced slots."),
     "observe": (["at"], XYZ, "at: x,y,z or targetRef for a block."),
     "gui": (["window", "dismiss", "set"], {"settings": OBJ, "priority": NUM, **WRITE},
             "window reads slots; dismiss closes. set: ME settings map and/or priority. set/dismiss require windowRef."),
     "inventory": (["slots", "deliver"], {**ITEM, "sources": {"type": "array"}, "to": OBJ, "take": NUM,
                   "amount": NUM, **WRITE}, "slots reads player. deliver: sources=[{x,y,z}], to={x,y,z}, item=registry ID, meta=0 or first chest stackRef, take total, amount to deposit. Empty cursor."),
     "nei": (["recipe", "remove"], {**ITEM, "machine": ID, "bookmark": FLAG, "groupRef": ID, **WRITE},
-            "recipe: item=registry ID, meta, machine=unique handler ID or exact name, bookmark=true for a temporary group. remove: groupRef."),
+            "recipe: item=registry ID, meta. Omit machine to list candidates. Use machine=map key or exact name with bookmark=true. remove: groupRef."),
     "ae": (["host", "setup", "craft"], {**XYZ, **ITEM, "part": OBJ, "settings": OBJ, "priority": NUM,
-             "amount": NUM, **WRITE}, "host/setup: x,y,z, optional part, priority, settings map. craft: terminal x,y,z, part, item=registry ID, meta, amount."),
+             "amount": NUM, **WRITE}, "host/setup: x,y,z, optional part, priority, settings map. craft: terminal x,y,z, item=registry ID, meta, amount. Omit part for one terminal. Multiple faces: part={side,registryName,metadata}."),
     "task": (["progress", "wait", "insert", "stop", "handoff"],
              {"taskId": ID, "revision": NUM, "waitMs": NUM, "next": OBJ, "requestId": ID},
              "progress/wait/stop: taskId. wait: revision, waitMs<=4000. insert: taskId, requestId, next={goal,...flat fields}. handoff releases."),
 }
+
+
+# Small, valid argument shapes shared by the stdio validator and worker guidance.
+_POINT = {"x": 1, "y": 64, "z": 2}
+PART_EXAMPLE = {"side": 2, "registryName": "appliedenergistics2:item.ItemMultiPart", "metadata": 380}
+_EXAMPLES = {
+    "move.arrive": _POINT,
+    "interact.open": {**_POINT, "stand": {"x": 1.5, "y": 64, "z": 3.5}},
+    "observe.at": _POINT, "gui.window": {}, "inventory.slots": {},
+    "inventory.deliver": {"sources": [_POINT], "to": {**_POINT, "x": 4}, "item": "minecraft:iron_ingot",
+                          "take": 8, "amount": 3},
+    "gui.dismiss": {"windowRef": "<windowRef>"},
+    "gui.set": {"windowRef": "<windowRef>", "settings": {"BLOCK": "YES"}},
+    "ae.host": _POINT, "ae.setup": {**_POINT, "priority": 0},
+    "ae.craft": {**_POINT, "item": "minecraft:planks", "amount": 1},
+    "nei.recipe": {"item": "minecraft:iron_ingot", "meta": 0},
+    "nei.remove": {"groupRef": "<groupRef>"},
+    "task.wait": {"taskId": "<taskId>", "revision": 1, "waitMs": 1000},
+    "task.progress": {"taskId": "<taskId>"}, "task.stop": {"taskId": "<taskId>"},
+    "task.insert": {"taskId": "<taskId>", "next": {"goal": "move.arrive", **_POINT}},
+    "task.handoff": {},
+}
+
+
+def example(tool, op=None):
+    key = tool.removeprefix("mcb_")
+    goal = key + "." + (op or "")
+    if goal in _EXAMPLES:
+        data = {"op": op, **_EXAMPLES[goal]}
+        if goal in ("move.arrive", "interact.open", "inventory.deliver", "gui.dismiss", "gui.set",
+                    "ae.setup", "ae.craft", "nei.recipe", "nei.remove", "task.insert"):
+            data["requestId"] = "<fresh-id>"
+        return data
+    if key in GOALS:
+        return example(tool, GOALS[key][0][0])
+    return {"state": {"op": "snapshot"}, "policy": {"action": "status"},
+            "help": {"topic": "tools", "limit": 12}, "call": {"tool": "mcb_inventory", "args": {}},
+            "connection": {"action": "status"}, "backend": {"action": "status"}}.get(key)
+
+
+def argument_hint(tool, args):
+    op = args.get("op") if isinstance(args, dict) else None
+    sample = example(tool, op if isinstance(op, str) else None)
+    if not sample:
+        return {}
+    hint = {"example": sample}
+    if isinstance(args, dict) and "part" in args:
+        hint["partExample"] = PART_EXAMPLE
+    return hint
 
 
 def definitions(client_schema, connection_schema, restart_schema, hook):
@@ -97,7 +146,7 @@ def definitions(client_schema, connection_schema, restart_schema, hook):
          "movement": {"enum": ["path", "tp"]}, "readOnly": {"type": "boolean"},
          "terrainChanges": {"type": "boolean"}, "qa": {"enum": ["auto", "off", "observe", "test", "manage"]}})
     add("help", "Quick start, topic index, or one stable section. topic=tools lists policy-visible operations. "
-        "Request tool + op for goal fields. Use tool + detail=full for exact secondary schemas.",
+        "Use tool for available ops, tool + op for arguments. Use tool + detail=full for exact secondary schemas.",
         {"topic": TEXT, "section": TEXT, "tool": TEXT, "op": TEXT, "capability": TEXT, "query": TEXT, "group": TEXT,
          "offset": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 25},
          "language": {"enum": ["zh", "en"]}}, True)

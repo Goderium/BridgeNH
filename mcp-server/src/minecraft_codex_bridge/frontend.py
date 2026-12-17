@@ -19,7 +19,7 @@ from .backend_transport import BackendError
 from .backend_connections import CLIENTS_SCHEMA, CONNECTION_SCHEMA
 from ._version import __version__
 from .backend_transport import fingerprint
-from .compact_protocol import definitions, INSTRUCTIONS, MANAGEMENT
+from .compact_protocol import definitions, INSTRUCTIONS, MANAGEMENT, argument_hint
 
 RESTART_SCHEMA = {"type": "object", "properties": {
     "requestId": {"type": "string", "minLength": 1, "maxLength": 128},
@@ -164,7 +164,9 @@ def make_frontend(supervisor, *, mode=None):
                 if entry is None:
                     return result(error_result("UNKNOWN_TOOL"))
                 if not jsonschema.Draft202012Validator(entry.inputSchema).is_valid(arguments):
-                    return result(error_result("INVALID_ARGUMENTS"))
+                    error = error_result("INVALID_ARGUMENTS")
+                    error["error"].update(argument_hint(name, arguments))
+                    return result(error)
                 if name not in MANAGEMENT and name != "mcb_compaction_cursor":
                     # Attach the connection observed before entering the supervisor gate.
                     binding = supervisor.connection

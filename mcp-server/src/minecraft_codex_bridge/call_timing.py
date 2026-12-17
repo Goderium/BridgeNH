@@ -81,7 +81,7 @@ class CallTiming:
             else:
                 self.server_unavailable_calls += 1
         # Operation names alone are retained; arbitrary input strings are excluded.
-        name = operation if isinstance(operation, str) and re.fullmatch(r"[a-z_]{1,32}\.[a-z_]{1,32}", operation) else "unclassified"
+        name = operation if isinstance(operation, str) and re.fullmatch(r"(?:[a-z_]{1,32}\.[a-z_]{1,32}|goal\.v1\.(?:read|run|submit|control))", operation) else "unclassified"
         if name not in self.operations and len(self.operations) >= 32:
             self.omitted_operations = True
             return

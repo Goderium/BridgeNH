@@ -552,3 +552,89 @@ async def test_open_chest_goal_passes_guarded_stack_to_delivery(compact_worker):
     worker.interrupted(dict(nativeGoal="inventory.deliver", name="mcb_inventory", arguments=args),
                        "BACKEND_REQUEST_CANCELLED")
     assert not worker.failed_actions
+
+
+async def test_goal_overview_templates_and_revision_cache(compact_worker):
+    worker, call, _, requests, replies = compact_worker
+    h = replies["bridge.health"]
+    h.update(nativeGoalVersion=1)
+    h["operationPolicy"]["effective"] = {"machineRead": True}
+    await call("state")
+    requests.clear()
+    for tool in ("ae", "mcb_gui", "inventory", "mcb_nei", "move", "task", "observe", "interact"):
+        hint = await call("help", tool=tool, detail="full")
+        assert hint["ok"] and size(hint) <= 1024
+        assert hint["data"]["example"]["op"] in hint["data"]["ops"]
+        assert hint["data"]["policyRev"] == 1
+    shape = (await call("help", tool="ae", op="craft"))["data"]
+    assert shape["partExample"]["side"] == 2 and "part" not in shape["example"]
+    assert (await call("help", tool="inventory", op="deliver"))["data"]["example"]["sources"][0]["y"] == 64
+    assert worker.compact.cached[2] == h["operationPolicy"]["revision"] and not requests
+    h["operationPolicy"] = policy("survival", True, 2)
+    await call("state")
+    requests.clear()
+    restricted = (await call("help", tool="inventory"))["data"]
+    assert "deliver" not in restricted["ops"] and restricted["policyRev"] == 2
+    assert not requests
+
+
+async def test_ae_face_ref_and_bounded_candidates(compact_worker):
+    worker, call, _, req, replies = compact_worker
+    replies["bridge.health"]["nativeGoalVersion"] = 1
+    part = dict(side=2, registryName="fixture:panel", metadata=7)
+    center = {**part, "side": 6}
+    replies["goal.v1.read"] = dict(goal="observe.at", parts=[center,part], terminalParts=[part],
+                                   **replies["world.inspect"])
+    reply = await call("observe", op="at", x=1, y=2, z=3)
+    assert reply["data"]["parts"] == [{**part, "face": "north", "terminal": True}]
+    ref = reply["data"]["targetRef"]
+    req.clear()
+    replies["goal.v1.run"] = dict(taskId="craft", status="completed", result={"goal":"ae.craft", "part":part})
+    result = await call("ae", op="craft", requestId="craft", item="minecraft:planks", amount=2, targetRef=ref)
+    assert result["ok"] and len(req)==1 and req[0]["args"]["part"] == part
+    wrong = await call("ae", op="craft", requestId="other", item="minecraft:planks", amount=2,
+                       part={**part, "side":3}, targetRef=ref)
+    assert wrong["error"]["code"] == "stale_reference" and len(req)==1
+    replies["goal.v1.run"] = dict(status="failed", code="ambiguous_part", taskId="faces",
+        partialObservation={"parts":[part,{**part,"side":3}]}, outcomeUnknown=False)
+    failed = await call("interact", op="open", requestId="faces", x=1, y=2, z=3)
+    assert len(failed["observed"]["candidates"])==2 and size(failed)<=2048
+
+
+async def test_goal_partial_and_expired_window_receipts(compact_worker):
+    _, call, _, requests, replies = compact_worker
+    h = replies["bridge.health"]
+    h["nativeGoalVersion"] = 1
+    opened = await call("gui")
+    ref = opened["data"]["windowRef"]
+    h["operationPolicy"] = policy("survival_efficient", False, 7)
+    await call("state")
+    requests.clear()
+    denied = await call("gui", op="dismiss", requestId="fresh", windowRef=ref)
+    assert "Policy" in denied["error"]["message"] and "window" in denied["help"]["next"] and not requests
+    last = {"slot": 2, "method":"right", "expected": {"cursor": 32}, "predicted": {"cursor": 32}}
+    replies["goal.v1.control"] = dict(status="cancelled", phase="withdraw", code="cancelled", taskId="partial",
+        outcomeUnknown=True, partialObservation=dict(sourceIndex=1, screenOpen=True, windowId=3,
+        lastClick=last, serverCounts={"cursor":0}, clientCounts={"cursor":0}, clicks=[last]*64))
+    result = await call("task", op="progress", taskId="partial")
+    assert not result["ok"] and not result["automaticReplayAllowed"] and size(result)<=2048
+    assert result["observed"]["lastClick"]==last and result["observed"]["screenOpen"]
+    assert "clicks" not in result["observed"]
+
+
+def test_variant_and_handler_projection_preserve_candidates():
+    from minecraft_codex_bridge.application.receipts import project
+    variants = [dict(registryName="fixture:metal", metadata=i, displayName="plate"+str(i)) for i in range(99)]
+    result = project("mcb_item_variants", {"items": variants}, References())
+    assert result["candidates"][0] == variants[0] and result["omitted"]>=93 and size(result)<=730
+    handlers = [{"name":"bender","handlerInfo":{"getHandlerName":"fixture.bender"}}]
+    answer = project("mcb_nei_view", {"section":"handlers","data":{"handlers":handlers}}, References())
+    assert answer["handlers"][0]["machine"]=="fixture.bender"
+
+
+async def test_frontend_invalid_part_includes_example(conversation):
+    conversation.environment.pop("MCB_TOOL_MODE", None)
+    async with create_connected_server_and_client_session(make_frontend(conversation), raise_exceptions=True) as sdk:
+        error = (await sdk.call_tool("mcb_ae", {"op":"craft","part":"north"})).structuredContent["error"]
+        assert error["code"]=="INVALID_ARGUMENTS" and error["partExample"]["side"]==2
+        assert "part" not in error["example"] and error["example"]["op"]=="craft"

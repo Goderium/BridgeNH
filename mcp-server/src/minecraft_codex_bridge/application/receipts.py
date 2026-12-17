@@ -6,6 +6,7 @@ from mcp import types
 
 from .audit import recovery
 from ..catalog.capabilities import capability
+from ..compact_protocol import argument_hint
 
 
 def size(value):
@@ -14,6 +15,35 @@ def size(value):
 
 def pick(value, fields):
     return {k: value[k] for k in fields.split() if k in value}
+
+
+def bounded(rows, fields, budget):
+    items = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        entry = pick(row, fields)
+        if not entry:
+            continue
+        if len(items) >= 6 or size([*items, entry]) > budget:
+            break
+        items.append(entry)
+    return {"candidates": items, "omitted": len(rows) - len(items)}
+
+
+def partial_card(value):
+    card = pick(value, "readback screenId screenOpen screen windowId cursorEmpty sourceIndex confirmedTaken "
+                       "clickCount serverCounts clientCounts guiOpened bookmarkState groupRef recipeIndex")
+    if "lastClick" in value:
+        card["lastClick"] = pick(value["lastClick"], "number windowId slot method expected predicted")
+    if "parts" in value:
+        card.update(bounded(value["parts"], "side registryName metadata", 670))
+    if "candidates" in value:
+        card.update(bounded(value["candidates"], "machine name index", 520))
+    if "newEntryIds" in value:
+        card["newEntryIds"] = value["newEntryIds"][:4]
+        card["added"] = len(value["newEntryIds"])
+    return card
 
 
 def project(name, data, refs):
@@ -27,18 +57,21 @@ def project(name, data, refs):
         goal = detail.get("goal", "")
         if goal in ("interact.open", "gui.window", "inventory.slots", "observe.at"):
             kind = {"observe.at": "world_inspect", "inventory.slots": "inventory"}.get(goal, "gui")
-            return {**envelope, **project("mcb_" + kind, detail, refs)}
+            return {**envelope, **pick(detail, "part"), **project("mcb_" + kind, detail, refs)}
         if goal == "nei.recipe":
+            if "candidates" in detail:
+                return {**envelope, **pick(detail, "screenId handlerCount bookmarkState"),
+                        **bounded(detail["candidates"], "name machine index", 475)}
             card = project("mcb_nei", detail, refs)
             if isinstance(card.get("handler"), dict):
                 card["handler"] = pick(card["handler"], "id")
             return {**envelope, **pick(card, "recipe handler recipeCount"),
-                    **pick(detail, "groupRef savedItemCount machine")}
+                    **pick(detail, "groupRef savedItemCount machine bookmarkState")}
         if goal in ("ae.setup", "gui.set"):
             return {**envelope, **pick(detail, "serverConfirmed"), **pick(detail.get("after", {}), "priority settings owner")}
         if goal == "move.arrive":
             return {**envelope, **pick(detail, "serverArrivalConfirmed clientSyncObserved"), "after": pick(detail.get("after", {}), "x y z")}
-        return {**envelope, **pick(detail, "goal enabled mouseGrabbed emergencyReleaseCount source moved delivered retained playerBefore playerAfter remaining withdrawals destinationBefore destinationAfter cursorEmpty stockChanges "
+        return {**envelope, **pick(detail, "goal part enabled mouseGrabbed emergencyReleaseCount source moved delivered retained playerBefore playerAfter remaining withdrawals destinationBefore destinationAfter cursorEmpty stockChanges "
             "serverConfirmed clientConfirmed priority settings before after owner craftingId state delivery "
             "amount selectedCpuSerial slot groupRef deletedCount cleanupComplete selected afterArrival "
             "serverArrivalConfirmed clientSyncObserved screenId screenOpen changes")}
@@ -90,6 +123,21 @@ def project(name, data, refs):
         if type(gt.get("metaTileId")) is int:
             block["metaTileId"] = gt["metaTileId"]
         out = {**block, **pick(data, "dimension source metaTileId")}
+        for field in ("parts", "terminalParts"):
+            faces = [pick(x, "side registryName metadata") for x in data.get(field, [])
+                     if isinstance(x, dict) and type(x.get("side")) is int and 0 <= x["side"] <= 5]
+            if faces:
+                block[field] = faces
+        if "parts" in block:
+            out["parts"] = []
+            for face in block["parts"]:
+                row = {**face, "face": ("down", "up", "north", "south", "west", "east")[face["side"]]}
+                if face in block.get("terminalParts", []):
+                    row["terminal"] = True
+                if size(out) + size(row) > 690:
+                    out["partsOmitted"] = len(block["parts"]) - len(out["parts"])
+                    break
+                out["parts"].append(row)
         if (all(k in block for k in ("x", "y", "z", "registryName", "metadata"))
                 and refs.current and data.get("dimension") == refs.current.dimension):
             out["targetRef"] = refs.issue("targetRef", block)
@@ -118,12 +166,22 @@ def project(name, data, refs):
                 row["summarized"] = True
             out["steps"].append(row)
         return out
+    if name in ("mcb_items", "mcb_item_variants") and isinstance(data.get("items"), list):
+        return {**pick(data, "totalMatched nextOffset hasMore truncated registryName query"),
+                **bounded(data["items"], "registryName metadata displayName", 530)}
     if name == "mcb_nei_view" and data.get("section") in ("handlers", "panel"):
+        if isinstance(data.get("data"), dict):
+            data = {**data, **data["data"]}
         key = "handlers" if data["section"] == "handlers" else "entries"
         if isinstance(data.get(key), list):
             mini = pick(data, "section screenId total nextOffset hasMore status")
-            mini[key] = [pick(v, "handlerIndex handlerId handlerName name neiItemId registryName metadata displayName")
-                         for v in data[key][:3] if isinstance(v, dict)]
+            mini[key] = []
+            for v in data[key][:3]:
+                if isinstance(v, dict):
+                    row = pick(v, "handlerIndex handlerId handlerName name neiItemId registryName metadata displayName")
+                    if key == "handlers":
+                        row["machine"] = (v.get("handlerInfo") or {}).get("getHandlerName") or v.get("id")
+                    mini[key].append(row)
             mini["omitted"] = len(data[key]) - len(mini[key])
             return mini
     if size(data) <= 725 and name != "mcb_nei":
@@ -200,6 +258,16 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
             if progress:
                 output["progress"] = progress
             output["help"] = {"capability": capability(name)}
+            if report.get("partialObservation"):
+                output["observed"] = partial_card(report["partialObservation"])
+            if error.get("code") in ("INVALID_ARGUMENTS", "invalid_args", "goal_precondition"):
+                if name.startswith("mcb_goal_"):
+                    key, op = name.removeprefix("mcb_goal_").split("_", 1)
+                    output["help"].update(argument_hint(key, {**args, "op": op}))
+                else:
+                    output["help"].update(pick(error, "example partExample"))
+            if error.get("code") in ("stale_reference", "stale_screen"):
+                output["help"]["next"] = "Read the current target or mcb_gui op=window. Discard old references."
         if value.get("playerHandoff"):
             output["playerHandoff"] = value["playerHandoff"]
         if event:
@@ -242,6 +310,12 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
             if size(output) > (1024 if ok else 2048) and "data" in output and not output.get("auditUnavailable"):
                 output["data"] = pick(output["data"] if isinstance(output["data"], dict) else {}, "screenId windowId windowRef targetRef status requestId "
                                                        "taskId revision phase serverConfirmed complete submitted groupRef craftingId moved delivered outcomeUnknown")
+            if not ok and "observed" in output and not output.get("auditUnavailable"):
+                card = output["observed"]
+                for field in ("candidates", "newEntryIds", "screen", "lastClick"):
+                    if size(output) <= 2048:
+                        break
+                    card.pop(field, None)
             if not urgent and not critical and "error" in output:
                 output["error"] = pick(output["error"], "code outcomeUnknown outcome_unknown original_action_executed")
     result.structuredContent = output

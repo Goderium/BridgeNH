@@ -7,12 +7,14 @@
 核心目标直接使用同级字段。每次写入指定唯一 `requestId`。例如 `mcb_interact({"op":"open","requestId":"open-1","x":8,"y":64,"z":8})` 到位、交互并核对槽位。已观察方块可用 `targetRef` 代替坐标。需要指定站位时增加 `stand`。
 
 - `mcb_inventory` 的 `deliver` 从 `sources` 合计取出 `take` 件，将其中 `amount` 件存入 `to`，其余留在背包。限单机普通单箱和无标签物品。
-- `mcb_ae` 的 `setup` 按坐标批量应用 `settings` 和 `priority`，重开核对。当前 ME 窗口可用 `mcb_gui` 的 `set` 和 `windowRef`。终端按 `craft` 下单并取货。按窗口的 `supportedScopes` 选择查询。
-- `mcb_nei` 的 `recipe` 按 `item`、`meta` 和 `machine` 筛选。设置 `bookmark=true` 后保留 `groupRef`，使用完毕用 `remove` 清理临时配方组。
+- `mcb_ae` 的 `setup` 按坐标批量应用 `settings` 和 `priority`，重开核对。当前 ME 窗口可用 `mcb_gui` 的 `set` 和 `windowRef`。终端按 `craft` 下单并取货。单个终端省略 `part`，多面歧义时从 `observe.at` 选择 `side`、`registryName` 和 `metadata`。按窗口的 `supportedScopes` 选择查询。
+- `mcb_nei` 的 `recipe` 按 `item`、`meta` 和 `machine` 筛选。省略 `machine` 可列出候选，此时不添加书签。设置 `bookmark=true` 后保留 `groupRef`，使用完毕用 `remove` 清理临时配方组。
 - 长任务指定 `defer=true`。返回 `running` 时用 `mcb_task` 的 `wait` 传回 `taskId` 和 `revision`。用 `insert` 追加步骤，`stop` 停止后续动作，`handoff` 交还控制权。已提交的订单需单独核对。
 
-兼容操作用 `op` 和 `args`，二级工具用 `mcb_observe` 或 `mcb_call`。按需用 `mcb_help(tool="mcb_inventory",op="deliver")` 读取参数提示。用 `mcb_state({"op":"receipt","receiptId":"<id>"})` 读取原回执。
+兼容操作用 `op` 和 `args`，二级工具用 `mcb_observe` 或 `mcb_call`。先用 `mcb_help(tool="mcb_inventory")` 查看可用操作。按需用 `mcb_help(tool="mcb_inventory",op="deliver")` 读取参数提示。用 `mcb_state({"op":"receipt","receiptId":"<id>"})` 读取原回执。
 
 ## 引用与恢复
 
 短引用仅用于当前目标，失效后重新观察。窗口槽位和玩家背包索引不可互换。使用 `detail="full"` 获取完整结果。失败时用能力 ID 查询帮助，凭回执 ID 查询留存详情。部分完成、效果未知或人工交还时停止后续写入。订单沿用原请求号核对。仅在缺少语义接口时使用虚拟鼠标，必须使用桌面输入时立即报告并登记缺口。
+
+策略或窗口变化后重新读取目标与 `windowRef`。中止任务后检查 `observed` 中的窗口、光标及两端数量。已派发操作仍可能生效，禁止重放。

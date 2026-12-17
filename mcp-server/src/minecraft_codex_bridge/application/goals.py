@@ -7,14 +7,14 @@ from time import monotonic
 from ..backend_transport import fingerprint
 from ..bridge import BridgeError, reference_scope
 from ..call_timing import timing_scope
-from ..compact_protocol import GOALS
+from ..compact_protocol import GOALS, ROUTES, PART_EXAMPLE, example
 from ..knowledge import capture_scope
 from .receipts import present
 from .results import _result
 
 READ = {"observe.at", "inventory.slots", "gui.window", "ae.host"}
 FIELDS = {
-    "move.arrive": "x y z", "interact.open": "x y z stand", "observe.at": "x y z",
+    "move.arrive": "x y z", "interact.open": "x y z stand part", "observe.at": "x y z",
     "inventory.slots": "", "inventory.deliver": "item meta take amount sources to",
     "gui.window": "", "gui.dismiss": "", "gui.set": "settings priority",
     "nei.recipe": "item meta machine bookmark", "nei.remove": "groupRef",
@@ -45,14 +45,40 @@ def template(tool, op, policy, refs):
     fields = FIELDS[goal].split()
     if goal not in READ and not goal.startswith("task."):
         fields.append("requestId")
-    if goal in {"move.arrive", "interact.open", "inventory.deliver", "ae.setup", "ae.craft", "gui.set"} and selected and selected.get("movement") != "tp":
+    if goal in {"move.arrive", "interact.open", "inventory.deliver", "ae.setup", "ae.craft", "gui.set"} and selected and (selected.get("movement") != "tp" or policy.get("effective", {}).get("canTeleport") is False):
         raise BridgeError("policy_denied", "Arrival requires the selected tp policy.", outcome_unknown=False)
     if goal == "task.insert" and selected.get("readOnly"):
         raise BridgeError("policy_denied", "Read-only policy refuses new steps.", outcome_unknown=False)
     if goal in {"gui.set", "gui.dismiss"}:
         fields.append("windowRef")
-    return {"tool": tool, "op": op, "fields": fields, "policyRev": (policy or {}).get("revision"),
+    hints_extra = {"partExample": PART_EXAMPLE} if goal in ("ae.craft", "interact.open") else {}
+    return {"tool": tool, "op": op, "fields": fields, "example": example(tool, op), **hints_extra, "policyRev": (policy or {}).get("revision"),
             "usage": GOALS[tool.removeprefix("mcb_")][2], **hints(refs)}
+
+
+def overview(tool, policy, refs):
+    from ..catalog.capabilities import limits
+    from ..tools import TOOL_BY_NAME
+    key = tool.removeprefix("mcb_")
+    allowed = []
+    for op in GOALS.get(key, ([],))[0]:
+        try:
+            template(tool, op, policy, refs)
+        except BridgeError as e:
+            if e.code != "policy_denied":
+                raise
+        else:
+            allowed.append(op)
+    routes = [op for op, name in ROUTES.get(key, {}).items() if name is None or
+              limits(TOOL_BY_NAME["mcb_" + name], policy) is not None]
+    data = {"tool": "mcb_" + key, "ops": allowed + routes, "native": allowed,
+            "policyRev": (policy or {}).get("revision"), "unfiltered": policy is None,
+            "usage": "Use tool + op for fields. Compatibility operations take args."}
+    if allowed:
+        data["example"] = example(tool, allowed[0])
+    elif key in ("gui", "inventory", "ae", "nei", "state") and routes:
+        data["example"] = {"op": routes[0], "args": {}}
+    return data
 
 
 def hints(refs):
@@ -109,7 +135,7 @@ async def invoke(compact, params, stamp, supplied, refs, full):
             raise BridgeError("stale_reference", "Observe a ready world first.", outcome_unknown=False)
         if delivery:
             fields.add("slot")
-        spec = SimpleNamespace(operation=op, schema={"properties": dict.fromkeys(fields | {"screenId", "windowId"})})
+        spec = SimpleNamespace(operation=op, goal=goal, schema={"properties": dict.fromkeys(fields | {"screenId", "windowId"})})
         guard = compact.refs.resolve(refs, stamp, spec, args)
         if delivery and refs:
             if "windowId" not in guard or not guard.get("screenId"):
@@ -134,7 +160,7 @@ async def invoke(compact, params, stamp, supplied, refs, full):
             if isinstance(observed, dict) and "screenKind" in observed:
                 compact.screen = observed["screenKind"]
                 compact.interface = observed.get("supportedScopes")
-            if data.get("code") in ("manual_override", "policy_changed", "stale_reference"):
+            if data.get("code") in ("manual_override", "policy_changed", "policy_denied", "stale_reference"):
                 compact.invalidate()
             if data.get("status") in {"failed", "cancelled", "unknown", "partial"}:
                 value = {"ok": False, "data": data, "error": {"code": data.get("code", "GOAL_INCOMPLETE"),
@@ -143,7 +169,7 @@ async def invoke(compact, params, stamp, supplied, refs, full):
             else:
                 value = {"ok": True, "data": data}
         except BridgeError as exc:
-            if exc.code in ("policy_changed", "manual_override", "stale_reference", "SESSION_CHANGED"):
+            if exc.code in ("policy_changed", "policy_denied", "manual_override", "stale_reference", "SESSION_CHANGED"):
                 compact.invalidate()
             value = {"ok": False, "error": exc.as_dict()}
         if not value["ok"] and (value["error"].get("code") in ("manual_override", "policy_changed")):

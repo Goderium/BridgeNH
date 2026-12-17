@@ -1,8 +1,6 @@
 """Translate a single public goal before the ordinary worker's execution envelope."""
 from __future__ import annotations
 
-from time import monotonic
-
 from mcp import types
 
 from . import goals
@@ -14,7 +12,7 @@ from .results import _result
 from ..backend_transport import fingerprint
 from ..bridge import BridgeError, reference_scope
 from ..catalog.capabilities import catalog
-from ..compact_protocol import REFS, ROUTES
+from ..compact_protocol import REFS, ROUTES, argument_hint, example
 from ..guides import layered_help
 from ..tools import TOOL_BY_NAME
 from ..validation import validate_tool_arguments
@@ -78,7 +76,9 @@ class Compact:
     def observe(self, binding, health):
         event = self.policy_event(health.get("operationPolicy"))
         self.refs.observe(binding, health)
-        self.cached = (tuple(binding), health.get("sessionId"), monotonic() + 5) if health.get("nativeGoalVersion") == 1 else None
+        revision = (self.policy or {}).get("revision")
+        self.cached = ((tuple(binding), health.get("sessionId"), revision)
+                       if health.get("nativeGoalVersion") == 1 and type(revision) is int else None)
         if self.screen != (health.get("readiness") or {}).get("screenKind"):
             self.interface = None
         self.screen = (health.get("readiness") or {}).get("screenKind")
@@ -94,7 +94,8 @@ class Compact:
                 return (policy.get("revision"), policy.get("selected"), policy.get("available"),
                         *(effective.get(key) for key in ("machineRead", "direct", "supply", "canTeleport", "qa")))
             if signature(current) != signature(previous):
-                self.refs.observe(None, {})
+                self.refs.clear("Policy changed. Observe the target or read mcb_gui op=window again.")
+                self.cached = None
                 return {"previous": previous.get("revision"), "revision": current.get("revision"),
                         "selected": current.get("selected"), "available": current.get("available")}
         return None
@@ -126,7 +127,7 @@ class Compact:
                 if "tool" in args or args.get("topic") == "tools":
                     policy = None
                     if (bound and self.cached and self.cached[0] == tuple(stamp)
-                            and self.cached[2] > monotonic() and not full
+                            and self.cached[2] == (self.policy or {}).get("revision")
                             and self.cached[1] == worker.client.configuration.read().session_id):
                         policy = self.policy
                     elif bound:
@@ -138,7 +139,14 @@ class Compact:
                         policy = health.get("operationPolicy") or {}
                     if args.get("tool") in TOOL_BY_NAME:
                         name = args["tool"]
-                    if direct:
+                    key = core.removeprefix("mcb_")
+                    if "op" not in args and key in ROUTES:
+                        data = goals.overview(core, policy, self.refs)
+                    elif "op" not in args and key in {"policy", "backend", "connection", "help", "call", "clients", "dialogue", "compaction_cursor"}:
+                        choices = {"policy": ["status","set","reload"], "backend": ["status","restart"],
+                                   "connection": ["status","bind","unbind"]}
+                        data = {"tool": "mcb_" + key, "actions": choices.get(key, []), "example": example(core)}
+                    elif direct:
                         data = goals.template(core, args["op"], policy, self.refs)
                         if self.screen:
                             data["screen"] = self.screen
@@ -221,7 +229,10 @@ class Compact:
                 if change:
                     self.cached = None
         except BridgeError as error:
-            result = _result({"ok": False, "error": error.as_dict()}, error=True)
+            failure = error.as_dict()
+            if error.code in ("INVALID_ARGUMENTS", "invalid_args"):
+                failure.update(argument_hint(public, params["arguments"]))
+            result = _result({"ok": False, "error": failure}, error=True)
         if handoff:
             result.structuredContent["playerHandoff"] = handoff
         return present(result, name, args, self.refs, self.audit, full=full, event=event,

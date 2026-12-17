@@ -100,3 +100,12 @@ def test_scope_cleanup_bounds_and_untrusted_operation_strings():
     report = bounded.report()
     assert len(report["bridgeByOperation"]) == 32 and report["operationSummaryLimited"]
     assert "secret=token" not in json.dumps(report)
+
+
+def test_v1_goal_names_are_bounded_and_distinct():
+    timing = CallTiming()
+    for op in ("read", "run", "submit", "control", "invalid", "control.extra"):
+        timing.rpc("goal.v1." + op, 1000)
+    counts = {r["operation"]: r["calls"] for r in timing.report()["bridgeByOperation"]}
+    assert counts == {"goal.v1.read":1, "goal.v1.run":1, "goal.v1.submit":1,
+                      "goal.v1.control":1, "unclassified":2}
