@@ -17,7 +17,7 @@ production plans belong to task scripts, not permanent tool handlers.
 
 `application/goals.py` validates flat goals and supplies the session and references. Runtime caching checks the path, binding, file identity, timestamps and size. `backend_supervisor.py` routes replies by ID. `backend_worker.py` gives execution, wait, progress, insert, stop and handoff independent cancellation scopes. Rebinding and reload retain exclusive admission.
 
-`GameBridge.prepareOperation` checks policy, session, world and target on the client thread. A write rechecks admission and acquires control before execution. `GoalTasks` owns the single writer, request identities, revisions and interruption. `NativeGoals` coordinates bounded waits across queues. `GuiSnapshot` builds screen observations. `ChestDelivery`, `RecipeGoals` and `AeGoals` handle inventory conservation, live recipes and bookmarks, and ME settings and orders respectively. Only the owning game threads access players, screens and containers.
+`GameBridge.prepareOperation` checks policy, session, world and target on the client thread. A write rechecks admission and acquires control before execution. `GoalTasks` owns the single writer, request identities, revisions and interruption. `NativeGoals` coordinates bounded waits across queues. `GuiSnapshot` builds screen observations and captures the final window identity for ME workflows. `ChestExchange` separates dispatch from confirmation for each source stack. `ChestDelivery`, `RecipeGoals` and `AeGoals` handle inventory conservation, live recipes and bookmarks, and ME settings and orders respectively. Only the owning game threads access players, screens and containers.
 
 ## Python package
 

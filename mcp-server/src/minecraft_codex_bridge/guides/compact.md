@@ -4,11 +4,11 @@ Check the conversation with `mcb_connection`. List Prism instances with `mcb_cli
 
 ## Goals and arguments
 
-Use flat fields for native goals and a unique `requestId` for every write. For example, `mcb_interact({"op":"open","requestId":"open-1","x":8,"y":64,"z":8})` combines arrival, interaction and slot verification. Substitute an observed `targetRef` for block coordinates. Supply `stand` for explicit feet coordinates.
+Use flat fields and a unique `requestId` per write. `mcb_interact({"op":"open","requestId":"open-1","x":8,"y":64,"z":8})` combines arrival, interaction and slot verification. Use `targetRef` for observed blocks and `stand` for explicit feet coordinates.
 
 - With `mcb_inventory` use `deliver` to withdraw `take` across `sources`, deposit `amount` in `to` and retain the rest. Use ordinary single chests and untagged items in an integrated world.
-- With `mcb_ae` use `setup` at the host coordinates to apply `settings` and `priority` and verify after reopening. Use `mcb_gui` with `set` and `windowRef` on the open ME host. Use `craft` for terminal orders and pickup. Omit `part` for a single terminal. For ambiguous faces select `side`, `registryName` and `metadata` from `observe.at`. Choose reads from the screen's `supportedScopes`.
-- With `mcb_nei` use `recipe` with `item`, `meta` and `machine`. Omit `machine` to list candidates without bookmarking. When `bookmark=true`, retain `groupRef` and use `remove` to clear the temporary recipe group after use.
+- Use `mcb_ae` with `setup` by coordinates or `mcb_gui` with `set` and `windowRef` to apply `settings` and `priority` and verify after reopening. Use `craft` for orders and pickup. Omit `part` for one terminal. For ambiguous faces select `side`, `registryName` and `metadata` from `observe.at`. Read only `supportedScopes`. After setup or pickup check `screenOpen` and use the new `windowRef` if open.
+- Use `mcb_nei` with `recipe`, `item`, `meta` and `machine`. Omit `machine` to list candidates without bookmarking. Check product `displayName` and `metadata`. With `bookmark=true`, retain `groupRef` for `remove` after use.
 - Set `defer=true` for long jobs. On `running`, use `mcb_task` with `wait`, `taskId` and `revision`. Use `insert` to append a step, `stop` to stop further actions and `handoff` to return control. Reconcile submitted orders separately.
 
 Compatibility calls use `op` and `args`. Use `mcb_observe` or `mcb_call` for secondary tools. List operations with `mcb_help(tool="mcb_inventory")`. Request hints with `mcb_help(tool="mcb_inventory",op="deliver")` and retrieve the original receipt with `mcb_state({"op":"receipt","receiptId":"<id>"})`.

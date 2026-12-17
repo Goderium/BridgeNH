@@ -241,6 +241,21 @@ final class NativeGoals {
             case "ae.craft": result = new AeGoals(this,args).craft(); break;
             default: throw new BridgeException("invalid_args","Unknown write goal.");
         }
+        if ("gui.set".equals(goal) || "ae.setup".equals(goal) || "ae.craft".equals(goal)) {
+            // Reopening and pickup can both replace the original container. Never reuse its ID.
+            try {
+                JsonObject window=client(() -> {
+                    Minecraft mc=Minecraft.getMinecraft();
+                    return GuiSnapshot.window(mc.currentScreen,screen(),mc.thePlayer.openContainer);
+                });
+                for (java.util.Map.Entry<String,JsonElement> entry:window.entrySet())
+                    result.add(entry.getKey(),entry.getValue());
+            } catch (ExecutionException | BridgeException unavailable) {
+                // Preserve a proven order or configuration if only the extra observation failed.
+                job.check();
+                result.addProperty("screenObservationUnavailable",true);
+            }
+        }
         if (args.has("part")) result.add("part",args.get("part"));
         result.addProperty("goal",goal);
         return result;

@@ -17,7 +17,7 @@ def pick(value, fields):
     return {k: value[k] for k in fields.split() if k in value}
 
 
-def bounded(rows, fields, budget):
+def bounded(rows, fields, budget, total=None):
     items = []
     for row in rows:
         if not isinstance(row, dict):
@@ -28,7 +28,22 @@ def bounded(rows, fields, budget):
         if len(items) >= 6 or size([*items, entry]) > budget:
             break
         items.append(entry)
-    return {"candidates": items, "omitted": len(rows) - len(items)}
+    count = max(len(rows), total) if type(total) is int else len(rows)
+    return {"candidates": items, "omitted": count - len(items)}
+
+
+def goal_window(detail, refs):
+    if type(detail.get("screenOpen")) is not bool:
+        return {}
+    if not detail["screenOpen"]:
+        return {"screenOpen": False}
+    card = pick(detail, "screenOpen screenKind screenId windowId supportedScopes")
+    if (card.get("screenId") and type(card.get("windowId")) is int
+            and detail.get("openContainerMatches") is True):
+        ref = refs.issue("windowRef", pick(card, "screenId windowId"))
+        if ref:
+            card["windowRef"] = ref
+    return card
 
 
 def partial_card(value):
@@ -39,7 +54,7 @@ def partial_card(value):
     if "parts" in value:
         card.update(bounded(value["parts"], "side registryName metadata", 670))
     if "candidates" in value:
-        card.update(bounded(value["candidates"], "machine name index", 520))
+        card.update(bounded(value["candidates"], "machine name index", 520, value.get("handlerCount")))
     if "newEntryIds" in value:
         card["newEntryIds"] = value["newEntryIds"][:4]
         card["added"] = len(value["newEntryIds"])
@@ -61,14 +76,17 @@ def project(name, data, refs):
         if goal == "nei.recipe":
             if "candidates" in detail:
                 return {**envelope, **pick(detail, "screenId handlerCount bookmarkState"),
-                        **bounded(detail["candidates"], "name machine index", 475)}
+                        **bounded(detail["candidates"], "name machine index", 475, detail.get("handlerCount"))}
             card = project("mcb_nei", detail, refs)
             if isinstance(card.get("handler"), dict):
                 card["handler"] = pick(card["handler"], "id")
             return {**envelope, **pick(card, "recipe handler recipeCount"),
                     **pick(detail, "groupRef savedItemCount machine bookmarkState")}
         if goal in ("ae.setup", "gui.set"):
-            return {**envelope, **pick(detail, "serverConfirmed"), **pick(detail.get("after", {}), "priority settings owner")}
+            return {**envelope, **goal_window(detail, refs), **pick(detail, "serverConfirmed"),
+                    **pick(detail.get("after", {}), "priority settings owner")}
+        if goal == "ae.craft":
+            envelope.update(goal_window(detail, refs))
         if goal == "move.arrive":
             return {**envelope, **pick(detail, "serverArrivalConfirmed clientSyncObserved"), "after": pick(detail.get("after", {}), "x y z")}
         return {**envelope, **pick(detail, "goal part enabled mouseGrabbed emergencyReleaseCount source moved delivered retained playerBefore playerAfter remaining withdrawals destinationBefore destinationAfter cursorEmpty stockChanges "
@@ -208,7 +226,8 @@ def project(name, data, refs):
             for side in ("inputs", "outputs"):
                 entries = (gt.get("items") or {}).get(side, {}).get("entries", [])
                 entries = entries or recipes[0].get(side, [])
-                out["recipe"][side] = [{**pick(e.get("stack") or e.get("item") or {}, "registryName metadata count"),
+                fields = "registryName metadata count" + (" displayName" if side == "outputs" else "")
+                out["recipe"][side] = [{**pick(e.get("stack") or e.get("item") or e, fields),
                                        **pick(e, "chance alternativesTotal")} for e in entries[:3]]
                 if len(entries) > 3:
                     out["recipe"]["truncated"] = True
@@ -277,6 +296,13 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
             output["recovery"] = evidence
     else:
         output = dict(value)
+        if ok and name.startswith("mcb_goal_"):
+            detail = report.get("result", report)
+            if isinstance(detail, dict) and detail.get("goal") in ("gui.set", "ae.setup", "ae.craft"):
+                window = goal_window(detail, refs)
+                if "windowRef" in window:
+                    enriched = {**detail, "windowRef": window["windowRef"]}
+                    output["data"] = {**report, "result": enriched} if "result" in report else enriched
         if event:
             output["policyChange"] = event
     projected = not full and (output.get("data") != data or ok and size(output) > 1024)
@@ -301,15 +327,35 @@ def present(result, name, args, refs, audit, *, full=False, event=None, unknown=
                     while card["slots"] and size(output) > 1024:
                         card["slots"].pop()
                         card["slotsOmitted"] = card.get("slotsOmitted", 0) + 1
+                if card.get("windowRef") and size(output) > 1024:
+                    card.pop("supportedScopes", None)
+                    if size(output) > 1024:
+                        card.pop("screenId", None)
                 if "recipe" in card and size(output) > 1024:
                     for side in ("inputs", "outputs"):
                         for row in card["recipe"].get(side, []):
                             row.pop("alternativesTotal", None)
                             if row.get("chance") == 10000:
                                 row.pop("chance")
+                    if size(output) > 1024:
+                        card.pop("handler", None)
+                    if size(output) > 1024:
+                        # Preserve the product identity before trimming large input lists.
+                        recipe = card["recipe"]
+                        for side, keep in (("inputs", 0), ("outputs", 1)):
+                            rows = recipe.get(side, [])
+                            while len(rows) > keep and size(output) > 1024:
+                                rows.pop()
+                                recipe["truncated"] = True
+                        if size(output) > 1024 and recipe.get("outputs"):
+                            product = recipe["outputs"][0]
+                            text = product.get("displayName")
+                            if isinstance(text, str) and len(text) > 30:
+                                product["displayName"] = text[:29] + "…"
+                                recipe["truncated"] = True
             if size(output) > (1024 if ok else 2048) and "data" in output and not output.get("auditUnavailable"):
-                output["data"] = pick(output["data"] if isinstance(output["data"], dict) else {}, "screenId windowId windowRef targetRef status requestId "
-                                                       "taskId revision phase serverConfirmed complete submitted groupRef craftingId moved delivered outcomeUnknown")
+                output["data"] = pick(output["data"] if isinstance(output["data"], dict) else {}, "screenOpen screenKind screenId windowId windowRef targetRef status requestId "
+                                                       "taskId revision phase serverConfirmed clientConfirmed complete submitted groupRef craftingId amount slot moved delivered outcomeUnknown")
             if not ok and "observed" in output and not output.get("auditUnavailable"):
                 card = output["observed"]
                 for field in ("candidates", "newEntryIds", "screen", "lastClick"):

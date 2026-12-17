@@ -121,6 +121,8 @@ final class GoalTasksSelfTest {
         inventory();
         mountedFaces();
         splitBarrier();
+        delayedTransfers();
+        finalWindow();
         return checks;
     }
 
@@ -242,6 +244,121 @@ final class GoalTasksSelfTest {
         Chest inverse=new Chest();
         ChestDelivery.Frame large=ChestDelivery.transfer(before,false,63,64,inverse);
         check(inverse.clicks==3 && large.count(true)==127 && large.count(false)==1 && large.cursor==0);
+    }
+
+    /** A server model with an independently delivered client frame. */
+    private static final class DelayedChest {
+        final Chest vanilla = new Chest();
+        ChestDelivery.Frame server, visible;
+        int reads, callbacks;
+        boolean immediate;
+
+        DelayedChest(int[] counts, boolean immediate) {
+            server=visible=new ChestDelivery.Frame(counts,new String[counts.length],3,0);
+            this.immediate=immediate;
+        }
+
+        ChestDelivery.Frame read() { reads++; return visible; }
+
+        void send(ChestExchange.Step step) {
+            server=vanilla.click(server,step.slot,step.button,step.mode,step.count,step.cursor,step.player,step.chest);
+            if (immediate) visible=server;
+        }
+
+        void transfer(boolean deposit, int amount, boolean hideCursor) throws Exception {
+            ChestExchange exchange=new ChestExchange(server,deposit,amount,64);
+            int initial=vanilla.clicks;
+            while (!exchange.complete()) {
+                callbacks++;
+                ChestDelivery.Frame old=visible;
+                exchange.dispatch(this::read,this::send);
+                int sent=vanilla.clicks;
+                check(sent>initial && sent-initial<=33);
+                // Neither matching pre-click frames nor a delayed side proves success.
+                check(!exchange.confirm(old,old));
+                check(!exchange.confirm(server,old));
+                check(!exchange.confirm(old,server));
+                denied("goal_precondition",() -> exchange.dispatch(this::read,this::send));
+                check(vanilla.clicks==sent);
+                if (server.cursor!=0) {
+                    check(!exchange.confirm(server,new ChestDelivery.Frame(server.counts,server.identities,3,-1)));
+                    visible=hideCursor ? new ChestDelivery.Frame(server.counts,server.identities,3,0) : server;
+                } else {
+                    check(!exchange.confirm(server,new ChestDelivery.Frame(server.counts,server.identities,3,1)));
+                    visible=server;
+                }
+                check(exchange.confirm(server,visible));
+            }
+            denied("goal_precondition",() -> exchange.dispatch(this::read,this::send));
+            check(server.cursor==0 && server.same(visible));
+        }
+    }
+
+    private static void delayedTransfers() throws Exception {
+        DelayedChest shift=new DelayedChest(new int[]{64,0,0,0,0,0},false);
+        shift.transfer(false,64,false);
+        check(shift.reads==1 && shift.vanilla.clicks==1 && shift.server.count(true)==64);
+        for (boolean hidden:new boolean[]{true,false}) {
+            DelayedChest half=new DelayedChest(new int[]{64,0,0,0,0,64},false);
+            half.transfer(false,32,hidden);
+            check(half.callbacks==2 && half.vanilla.clicks==2 && half.server.count(true)==96 && half.server.count(false)==32);
+            DelayedChest back=new DelayedChest(new int[]{0,0,0,32,0,64},false);
+            back.transfer(true,32,hidden);
+            back.transfer(true,5,hidden);
+            check(back.server.count(false)==37 && back.server.count(true)==59 && back.vanilla.clicks==8);
+            DelayedChest inverse=new DelayedChest(new int[]{64,0,0,0,0,0},false);
+            inverse.transfer(false,63,hidden);
+            check(inverse.vanilla.clicks==3 && inverse.server.count(false)==1 && inverse.server.count(true)==63);
+        }
+        for (int quantity=1;quantity<=64;quantity++) {
+            DelayedChest fast=new DelayedChest(new int[]{64,0,0,0,0,0},true);
+            fast.transfer(false,quantity,false);
+            check(fast.callbacks==1 && fast.server.count(true)==quantity && fast.server.count(false)==64-quantity);
+        }
+        DelayedChest invalid=new DelayedChest(new int[]{64,0,-1,0,0,0},false);
+        invalid.server.identities[2]="untouched";
+        ChestExchange pending=new ChestExchange(invalid.server,false,64,64);
+        pending.dispatch(invalid::read,invalid::send);
+        String[] changed=invalid.server.identities.clone();
+        changed[2]="substituted";
+        ChestDelivery.Frame wrong=new ChestDelivery.Frame(invalid.server.counts,changed,3,0);
+        check(!pending.confirm(wrong,wrong));
+        check(invalid.vanilla.clicks==1);
+        // Shift may fill a different player slot than the fixture's first-fit model.
+        ChestDelivery.Frame reverse=new ChestDelivery.Frame(new int[]{0,0,-1,0,0,64},invalid.server.identities,3,0);
+        check(pending.confirm(reverse,reverse));
+        // A hidden cursor may catch up between the server proof and the next callback.
+        for (boolean changedCursor:new boolean[]{true,false}) {
+            DelayedChest race=new DelayedChest(new int[]{64,0,0,0,0,0},false);
+            ChestExchange plan=new ChestExchange(race.server,false,32,64);
+            plan.dispatch(race::read,race::send);
+            ChestDelivery.Frame snapshot=race.server;
+            check(plan.confirm(snapshot,new ChestDelivery.Frame(snapshot.counts,snapshot.identities,3,0)));
+            race.visible=new ChestDelivery.Frame(snapshot.counts,snapshot.identities,3,changedCursor ? 31 : 32);
+            if (changedCursor) {
+                denied("goal_precondition",() -> plan.dispatch(race::read,race::send));
+                check(race.vanilla.clicks==1);
+            } else {
+                plan.dispatch(race::read,race::send);
+                check(plan.confirm(race.server,race.server) && plan.complete() && race.vanilla.clicks==2);
+            }
+        }
+    }
+
+    private static void finalWindow() {
+        JsonObject closed=GuiSnapshot.window(null,"",null);
+        check(is(closed,"screenOpen","false") && !closed.has("windowId"));
+        net.minecraft.inventory.Container container=new net.minecraft.inventory.Container() {
+            public boolean canInteractWith(net.minecraft.entity.player.EntityPlayer player) { return true; }
+        };
+        container.windowId=17;
+        net.minecraft.client.gui.inventory.GuiContainer screen=new net.minecraft.client.gui.inventory.GuiContainer(container) {
+            protected void drawGuiContainerBackgroundLayer(float partialTicks,int x,int y) {}
+        };
+        JsonObject opened=GuiSnapshot.window(screen,"fresh",container);
+        check(is(opened,"screenOpen","true") && is(opened,"screenId","fresh")
+            && is(opened,"windowId","17") && is(opened,"openContainerMatches","true"));
+        check(is(GuiSnapshot.window(screen,"stale",null),"openContainerMatches","false"));
     }
 
     private static void primitives() throws Exception {

@@ -103,6 +103,7 @@ final class RecipeGoals {
         JsonObject navigation=ops.client(() -> NeiControlAdapter.navigation(Minecraft.getMinecraft().currentScreen,0,128));
         JsonArray options=candidates(navigation,machine);
         ops.effects.add("candidates",options);
+        ops.effects.add("handlerCount",navigation.get("handlerCount"));
         if (machine.isEmpty()) return object("screenId",current,"candidates",options,
             "handlerCount",navigation.get("handlerCount"),"bookmarkState","not_attempted");
         int index=handler(navigation,machine);

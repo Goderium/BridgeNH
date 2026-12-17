@@ -157,6 +157,12 @@ async def invoke(compact, params, stamp, supplied, refs, full):
             with reference_scope(guard):
                 data = await client.call(op, envelope, expected_credentials=credentials)
             observed = data.get("result", data)
+            if (isinstance(observed, dict) and goal in ("ae.setup", "gui.set", "ae.craft", "gui.dismiss")
+                    and type(observed.get("screenOpen")) is bool):
+                compact.refs.observe_window(observed.get("screenId") if observed["screenOpen"] else None,
+                                            observed.get("windowId"))
+                if not observed["screenOpen"]:
+                    compact.screen, compact.interface = "none", None
             if isinstance(observed, dict) and "screenKind" in observed:
                 compact.screen = observed["screenKind"]
                 compact.interface = observed.get("supportedScopes")

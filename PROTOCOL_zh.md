@@ -24,11 +24,11 @@
 - `goal.v1.run` 以业务 `requestId` 标识写入，最多等待 5 秒。`goal.v1.submit` 对应 `defer=true`，接收后立即返回。`taskId` 沿用业务请求号，独立于 HTTP 请求号。单次任务限 120 秒。只读策略禁止这些写入。
 - `goal.v1.control` 使用 `mcb_task`。按 `taskId` 查询 `progress` 或停止 `stop`。`wait` 按 `revision` 等待变化，`waitMs` 上限 4000。`insert` 用独立请求号追加一个 `next`，其中 `goal` 为完整目标名，其余为同级业务字段。最多追加 8 步，执行前复核策略。禁止嵌套控制、身份字段和依赖原窗口的步骤。`handoff` 交还控制权。停止或交还后，已提交的合成仍需核对。
 
-坐标目标使用 `x/y/z`，方块目标可用 `targetRef`。`move.arrive` 使用脚部坐标。`interact.open` 可指定 `stand`。到位和开箱流程要求 `movement=tp` 与实际传送权限。`inventory.deliver` 依次从 1 至 8 个 `sources` 取出共 `take` 件，向不同的 `to` 单箱存入 `amount` 件。源箱和目标箱均须为普通 27 槽单箱。用 `item` 和 `meta` 指定无标签物品，或沿用首箱的 `stackRef`。客户端逐次检查本地点击结果，在一次回调中完成拆分与光标清空，再核对两端完整窗口、背包和光标，确认后才能继续转移。中断时 `partialObservation`（紧凑回执的 `observed`）可包含当前窗口、点击细节、数量和已确认进度。完整回执保留最近 64 次点击。取消时窗口可能已经打开。兼容接口 `gui.chest_transfer` 在客户端尚未读到变化时返回 `unknown`。
+坐标目标使用 `x/y/z`，方块目标可用 `targetRef`。`move.arrive` 使用脚部坐标。`interact.open` 可指定 `stand`。到位和开箱流程要求 `movement=tp` 与实际传送权限。`inventory.deliver` 依次从 1 至 8 个 `sources` 取出共 `take` 件，向不同的 `to` 单箱存入 `amount` 件。源箱和目标箱均须为普通 27 槽单箱。用 `item` 和 `meta` 指定无标签物品，或沿用首箱的 `stackRef`。整栈 Shift 点击后等待双端同步确认。拆栈时，仅在中间预测一致时于同一回调继续点击。预测未同步时，须等待服务端确认光标数量及双端槽位一致，允许客户端暂未显示中间光标。下一次转移前，双端物品状态须一致且光标均为空。超时后停止任务，禁止重放。中断时 `partialObservation`（紧凑回执的 `observed`）可包含当前窗口、点击细节、数量和已确认进度。完整回执保留最近 64 次点击。取消时窗口可能已经打开。兼容接口 `gui.chest_transfer` 在客户端尚未读到变化时返回 `unknown`。
 
-`ae.setup` 按坐标应用 `settings` 和 `priority`，`gui.set` 使用已观察 ME 窗口的 `windowRef`。修改后重开并核对服务端优先级。`gui.dismiss` 按窗口引用关闭界面。`ae.craft` 要求放置的终端、`item`、`meta` 和 1 至 64 的 `amount`。单个挂载终端自动选择。遇到 `ambiguous_part` 时通过 `observe.at` 读取并指定 `part`（`side`、`registryName`、`metadata`）。方块引用保留已观察的挂载面，普通开窗也可通过 `part` 指定挂载面。仅接受无标签物品。按原生订单标识核对交付。可见库存差额仅反映当前终端视图，其他网络操作也可改变数量。
+`ae.setup` 按坐标应用 `settings` 和 `priority`，`gui.set` 使用已观察 ME 窗口的 `windowRef`。修改后重开并核对服务端优先级。`gui.dismiss` 按窗口引用关闭界面。`ae.craft` 要求放置的终端、`item`、`meta` 和 1 至 64 的 `amount`。单个挂载终端自动选择。遇到 `ambiguous_part` 时通过 `observe.at` 读取并指定 `part`（`side`、`registryName`、`metadata`）。方块引用保留已观察的挂载面，普通开窗也可通过 `part` 指定挂载面。仅接受无标签物品。按原生订单标识核对交付。可见库存差额仅反映当前终端视图，其他网络操作也可改变数量。配置流程复核后关闭窗口。配置或取货完成时，`screenOpen` 表示最终界面状态。对仍与玩家容器匹配的窗口，使用本次回执中的 `windowRef`。若引用缺失，先重新观察窗口。
 
-`nei.recipe` 按产物的 `item` 和 `meta` 打开配方，用 `machine` 精确选择 GT 配方池键、唯一处理器 ID 或名称，读取匹配页面的首条配方。不添加书签时可省略 `machine`，获取有限数量的候选处理器。`bookmark=true` 等待处理器实例、原始配方索引和可见控件匹配后添加书签，返回临时配方组的 `groupRef`，交由 `nei.remove` 整组清理。失败后先核对 `guiOpened`、`bookmarkState` 和 `newEntryIds`。
+`nei.recipe` 按产物的 `item` 和 `meta` 打开配方，用 `machine` 精确选择 GT 配方池键、唯一处理器 ID 或名称，读取匹配页面的首条配方。不添加书签时可省略 `machine`，获取有限数量的候选处理器。`bookmark=true` 等待处理器实例、原始配方索引和可见控件匹配后添加书签，返回临时配方组的 `groupRef`，交由 `nei.remove` 整组清理。失败后先核对 `guiOpened`、`bookmarkState` 和 `newEntryIds`。紧凑回执保留产物栈提供的 `displayName`。候选列表的 `omitted` 按 `handlerCount` 减去实际返回项数计算。
 
 在集成服的创造模式中，服务端核对目标方块及背包未变。继续操作前检查 `serverConfirmed`。界面或策略变化后重新获取窗口和物品引用。计时按四种 `goal.v1.*` 操作分别统计。
 

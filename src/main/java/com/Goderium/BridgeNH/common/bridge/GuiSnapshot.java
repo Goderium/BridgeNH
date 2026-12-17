@@ -31,14 +31,27 @@ import net.minecraft.inventory.Slot;
 final class GuiSnapshot {
     private GuiSnapshot() {}
 
-    static JsonObject inspect(Minecraft client, String screenId, List<?> buttons, JsonObject recovery) {
+    /** Lightweight final screen identity without scanning buttons, slots or item stacks. */
+    static JsonObject window(GuiScreen screen, String screenId, Container open) {
         JsonObject result = new JsonObject();
-        GuiScreen screen = client.currentScreen;
         result.addProperty("screen", screen == null ? "" : screen.getClass().getName());
         result.addProperty("screenId", screenId);
         ScreenSemantics.describe(result, screen);
         JsonArray scopes = AeDataAdapter.supportedScopes(screen);
         if (scopes.size() > 0) result.add("supportedScopes", scopes);
+        if (screen instanceof GuiContainer) {
+            Container container = ((GuiContainer) screen).inventorySlots;
+            if (container != null) {
+                result.addProperty("windowId", container.windowId);
+                result.addProperty("openContainerMatches", open == container);
+            }
+        }
+        return result;
+    }
+
+    static JsonObject inspect(Minecraft client, String screenId, List<?> buttons, JsonObject recovery) {
+        GuiScreen screen = client.currentScreen;
+        JsonObject result = window(screen, screenId, client.thePlayer == null ? null : client.thePlayer.openContainer);
         result.add("clientRecovery", recovery);
         if (StartupScreenRecovery.startupScreen(screen)) result.add("startupQuery", StartupScreenRecovery.describe(screen));
         result.add("virtualMouse",VirtualGuiMouse.INSTANCE.inspect());
@@ -65,13 +78,11 @@ final class GuiSnapshot {
         result.addProperty("buttonSource", "Current actual GuiScreen buttonList using fixed MCP/SRG field mapping, with Forge-init capture as fallback; unrelated custom widget systems may expose no buttons.");
         if (screen instanceof GuiContainer) {
             Container container = ((GuiContainer) screen).inventorySlots;
-            result.addProperty("windowId", container.windowId);
             result.addProperty("containerClass", container.getClass().getName());
             result.addProperty("containerSource", "current_client_gui");
             if (client.thePlayer != null) {
                 result.add("cursorItem", JsonData.item(client.thePlayer.inventory.getItemStack()));
                 result.addProperty("cursorSource", "current_client_player_inventory");
-                result.addProperty("openContainerMatches", client.thePlayer.openContainer == container);
                 result.addProperty("playerOpenWindowId", client.thePlayer.openContainer == null ? -1 : client.thePlayer.openContainer.windowId);
             }
             result.addProperty("totalSlots", container.inventorySlots.size());

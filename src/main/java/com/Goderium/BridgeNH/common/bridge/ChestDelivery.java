@@ -59,7 +59,10 @@ final class ChestDelivery {
             return n;
         }
         boolean same(Frame other) {
-            return split==other.split && cursor==other.cursor && Arrays.equals(counts,other.counts)
+            return cursor==other.cursor && sameSlots(other);
+        }
+        boolean sameSlots(Frame other) {
+            return split==other.split && Arrays.equals(counts,other.counts)
                 && Arrays.equals(identities,other.identities);
         }
     }
@@ -105,16 +108,16 @@ final class ChestDelivery {
         return read(mc.thePlayer,false);
     }
 
-    private Frame sync(java.util.function.Predicate<Frame> check) throws Exception {
+    private Frame sync(java.util.function.BiPredicate<Frame,Frame> check) throws Exception {
         long end=System.nanoTime()+3000000000L;
         do {
             Frame authority=nativeOps.server(p -> read(p,true));
             Frame observed=nativeOps.client(this::local);
-            if (authority.same(observed) && check.test(authority)) return authority;
             if (last!=null && last.get("windowId").getAsInt()==window) {
                 last.add("server",summary(authority,lastSlot));
                 last.add("client",summary(observed,lastSlot));
             }
+            if (check.test(authority,observed)) return authority;
             Thread.sleep(35);
         } while (System.nanoTime()<end);
         throw new BridgeException("inventory_sync_unknown","No matching client/server inventory. Read back before continuing.");
@@ -125,7 +128,7 @@ final class ChestDelivery {
         lastSlot=-1;
         window=JsonData.integer(gui,"windowId",1,255);
         screen=JsonData.string(gui,"screenId");
-        return sync(f -> f.cursor==0);
+        return sync((server,client) -> server.cursor==0 && server.same(client));
     }
 
     JsonObject synchronizedWindow(JsonObject target, JsonObject gui) throws Exception {
@@ -176,31 +179,34 @@ final class ChestDelivery {
         }
     }
 
-    private Frame localClick(Frame before,int slot,int button,int mode,int count,int cursor,int player,int chest) {
-        require(local().same(before),"Chest changed before click.");
-        lastSlot=slot;
-        last=object("number",++clickIndex,"sourceIndex",sourceIndex,"windowId",window,"slot",slot,
-            "method",mode==1?"shift":button==1?"right":"left",
-            "expected",object("slotCount",count,"cursor",cursor,"player",player,"chest",chest));
+    private void dispatch(ChestExchange.Step step) {
+        lastSlot=step.slot;
+        last=object("number",++clickIndex,"sourceIndex",sourceIndex,"windowId",window,"slot",step.slot,
+            "method",step.mode==1?"shift":step.button==1?"right":"left",
+            "expected",object("slotCount",step.count,"cursor",step.cursor,"player",step.player,"chest",step.chest));
         if (clicks.size()==64) clicks.remove(0);
         clicks.add(last);
         Minecraft mc=Minecraft.getMinecraft();
         nativeOps.job.markWrite();
-        mc.playerController.windowClick(window,slot,button,mode,mc.thePlayer);
-        Frame after=local();
-        last.add("predicted",summary(after,slot));
-        if (after.counts[slot]!=count || after.cursor!=cursor || after.count(true)!=player || after.count(false)!=chest)
-            throw new BridgeException("inventory_sync_unknown","Local split diverged. Inspect the original window before continuing.");
-        return after;
+        mc.playerController.windowClick(window,step.slot,step.button,step.mode,mc.thePlayer);
     }
 
-    // A pickup and its cursor drain must share a client callback. Waiting a tick here
-    // lets a GUI hook consume the cursor before the destination click can run.
-    private Frame exchange(Frame f,boolean deposit,int quantity,int limit) throws Exception {
-        Frame predicted=nativeOps.client(() -> transfer(f,deposit,quantity,limit,this::localClick));
-        Frame confirmed=sync(predicted::same);
-        last.addProperty("serverConfirmed",true);
-        return confirmed;
+    private Frame exchange(Frame initial,boolean deposit,int quantity,int limit) throws Exception {
+        ChestExchange plan=new ChestExchange(initial,deposit,quantity,limit);
+        while (true) {
+            nativeOps.client(() -> {
+                int prior=clickIndex;
+                plan.dispatch(() -> {
+                    Frame observed=local();
+                    if (clickIndex!=prior) last.add("predicted",summary(observed,lastSlot));
+                    return observed;
+                },this::dispatch);
+                return null;
+            });
+            Frame confirmed=sync(plan::confirm);
+            last.addProperty("serverConfirmed",true);
+            if (plan.complete()) return confirmed;
+        }
     }
 
     static int capacity(Frame frame, boolean deposit, int maxStack) {

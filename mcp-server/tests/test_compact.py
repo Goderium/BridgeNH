@@ -638,3 +638,86 @@ async def test_frontend_invalid_part_includes_example(conversation):
         error = (await sdk.call_tool("mcb_ae", {"op":"craft","part":"north"})).structuredContent["error"]
         assert error["code"]=="INVALID_ARGUMENTS" and error["partExample"]["side"]==2
         assert "part" not in error["example"] and error["example"]["op"]=="craft"
+
+
+@pytest.mark.parametrize("full", [False, True])
+async def test_terminal_window_from_goal_can_be_dismissed_without_another_read(compact_worker, full):
+    _, call, _, requests, replies = compact_worker
+    replies["bridge.health"]["nativeGoalVersion"] = 1
+    prior = (await call("gui"))["data"]["windowRef"]
+    requests.clear()
+    result = dict(goal="ae.craft", screenOpen=True, screenId="terminal", screenKind="ae",
+                  windowId=18, openContainerMatches=True, supportedScopes=["terminal"],
+                  craftingId="order", amount=4, serverConfirmed=True, clientConfirmed=True)
+    replies["goal.v1.run"] = dict(taskId="new", status="completed", result=result)
+    answer = await call("ae", op="craft", requestId="new", item="minecraft:planks", amount=4,
+                        x=1, y=2, z=3, **({"detail": "full"} if full else {}))
+    assert answer["ok"], answer
+    data = answer["data"]["result"] if full else answer["data"]
+    assert data["screenOpen"] and data["windowRef"] != prior and data["windowId"] == 18
+    assert len(requests) == 1 and requests[0]["operation"] == "goal.v1.run"
+    assert "windowRef" not in result
+    replies["goal.v1.run"] = dict(status="completed", taskId="close",
+                                  result=dict(goal="gui.dismiss", screenOpen=False))
+    closed = await call("gui", op="dismiss", windowRef=data["windowRef"], requestId="close")
+    assert closed["ok"] and len(requests) == 2
+    assert requests[-1]["referenceGuard"]["screenId"] == "terminal"
+    assert requests[-1]["referenceGuard"]["windowId"] == 18
+    stale = await call("gui", op="dismiss", windowRef=prior, requestId="stale")
+    assert stale["error"]["code"] == "stale_reference" and len(requests) == 2
+
+
+@pytest.mark.parametrize("opened", [True, False])
+async def test_configuration_reports_final_window_and_expires_previous_hint(compact_worker, opened):
+    _, call, _, requests, replies = compact_worker
+    replies["bridge.health"]["nativeGoalVersion"] = 1
+    replies["bridge.health"]["operationPolicy"]["effective"] = {"machineRead": True}
+    old = (await call("gui"))["data"]["windowRef"]
+    requests.clear()
+    window = dict(screenOpen=True, screenId="after", windowId=23, screenKind="ae",
+                  openContainerMatches=True) if opened else dict(screenOpen=False, screenKind="none")
+    replies["goal.v1.run"] = dict(taskId="set", status="completed", result=dict(
+        goal="gui.set", after={"priority": 23}, serverConfirmed=True, **window))
+    ans = await call("gui", op="set", windowRef=old, priority=23, requestId="set")
+    assert ans["ok"] and size(ans) <= 1024 and ans["data"]["screenOpen"] is opened
+    assert ("windowRef" in ans["data"]) is opened
+    hint = (await call("help", tool="gui", op="dismiss"))["data"]
+    assert hint.get("recentRefs", {}).get("windowRef") == ans["data"].get("windowRef") != old
+    stale = await call("gui", op="dismiss", windowRef=old, requestId="stale")
+    assert stale["error"]["code"] == "stale_reference" and len(requests) == 1
+
+
+async def test_inconsistent_ae_container_is_not_actionable(compact_worker):
+    _, call, _, _, replies = compact_worker
+    replies["bridge.health"]["nativeGoalVersion"] = 1
+    replies["goal.v1.run"] = dict(taskId="setup", status="completed", result=dict(
+        goal="ae.setup", screenOpen=True, screenId="changing", windowId=1,
+        openContainerMatches=False, after={"priority": 0}, serverConfirmed=True))
+    ans = await call("ae", op="setup", x=1, y=2, z=3, priority=0, requestId="setup")
+    assert ans["data"]["screenOpen"] and "windowRef" not in ans["data"]
+
+
+async def test_recipe_display_name_and_native_candidate_total(compact_worker):
+    _, call, _, _, replies = compact_worker
+    replies["bridge.health"]["nativeGoalVersion"] = 1
+    target = dict(item="example:plate", meta=2)
+    rows = [dict(name="Machine " + str(i), machine="example." + str(i), index=i) for i in range(6)]
+    def reply(rid, **fields):
+        replies["goal.v1.run"] = dict(status="completed", taskId=rid,
+                                     result=dict(goal="nei.recipe", **fields))
+    reply("search", handlerCount=9, candidates=rows)
+    result = await call("nei", op="recipe", requestId="search", **target)
+    assert len(result["data"]["candidates"]) == 6 and result["data"]["omitted"] == 3
+    rows[2]["name"] = "长" * 150
+    reply("large", handlerCount=9, candidates=rows)
+    reduced = await call("nei", op="recipe", requestId="large", **target)
+    assert len(reduced["data"]["candidates"]) == 2 and reduced["data"]["omitted"] == 7
+    product = dict(registryName="example:plate", metadata=2, displayName="铁板", count=1)
+    items = dict(outputs=dict(entries=[dict(stack=product, chance=10000)]))
+    reply("selected", recipes=[dict(recipeIndex=0, gregTech=dict(items=items, rawEUt=24))])
+    chosen = await call("nei", op="recipe", requestId="selected", machine="example.0", **target)
+    assert chosen["data"]["recipe"]["outputs"][0]["displayName"] == "铁板" and size(chosen) <= 1024
+    replies["goal.v1.run"] = dict(status="failed", taskId="missing", code="not_found",
+        partialObservation=dict(handlerCount=9, candidates=rows), outcomeUnknown=False)
+    missing = await call("nei", op="recipe", requestId="missing", machine="unknown", **target)
+    assert missing["observed"]["omitted"] + len(missing["observed"]["candidates"]) == 9

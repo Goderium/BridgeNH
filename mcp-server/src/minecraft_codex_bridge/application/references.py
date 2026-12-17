@@ -46,6 +46,17 @@ class References:
         self.entries.clear()
         self.current = None
 
+    def observe_window(self, screen_id, window_id):
+        """Retire only GUI-bound references. Player inventory slots and world targets survive."""
+        for ref, (_, kind, value) in list(self.entries.items()):
+            if kind not in ("windowRef", "stackRef") or not value.get("screenId"):
+                continue
+            if screen_id != value["screenId"] or value.get("windowId") != window_id:
+                self.invalidated[ref] = "Screen changed. Read mcb_gui op=window for a fresh windowRef."
+                del self.entries[ref]
+        while len(self.invalidated) > 512:
+            self.invalidated.popitem(last=False)
+
     def observe(self, binding, health):
         context = Context.from_health(binding, health)
         if context != self.current:
