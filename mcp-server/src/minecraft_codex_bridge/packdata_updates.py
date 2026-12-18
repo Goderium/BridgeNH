@@ -108,6 +108,7 @@ def _source(instance, dataset, directory, old):
         changed.append("tooltip")
     needs = (not old or bool(changed) or old.get("export") != effective_info or old.get("itemLinksVersion") != packdata.ITEM_LINKS_VERSION[dataset]
              or (dataset == "nei" and old.get("neiFolding", {}).get("version") != packdata.nei_folding.VERSION)
+             or (dataset == "nei" and not packdata.nei_preview.indexed(old))
              or old.get("updateProvenance", {}) != provenance or old.get("inputSignature") != signature)
     return directory, metadata, states, hashes, provenance, {"needsUpdate": needs, "changedInputKinds": changed,
         "missingOptional": [kind for kind, file in FILES[dataset].items() if file not in hashes],

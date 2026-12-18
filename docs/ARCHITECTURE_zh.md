@@ -32,7 +32,7 @@
 | 读取边界 | application/reads.py | 有界条件等待、复合归属读取、冻结游标分页 |
 | 呈现 | application/results.py、descriptions.py | MCP 结果/图像和工具/资源说明 |
 | 领域处理器 | application/handlers/local.py、observations.py、tasks.py | 本地记录/生命周期、组合读取、组合动作 |
-| 执行数据库 | `packdata.py`、`packdata_inputs.py`、`packdata_updates.py`、`packdata_links.py`、`recex_packdata.py` | 按实例保存快照、检查安装输入、比对内容并关联记录。`client/packdata` 在客户端分批导出 NEI，`nei_capture.py` 校验并发布分版本快照，`nei_folding.py` 将重复变体分块压缩，保存单条 ID、输入输出索引与分组关系。检索、归属、版本比对和规划按 ID 还原原配方。`addon_origin.py` 分开记录注册证据和可选的原版差异，`project_catalog.py` 独立于游戏绑定选择已注册的项目。[采集与查询](../mcp-server/src/minecraft_codex_bridge/guides/packdata_zh.md) |
+| 执行数据库 | `packdata.py`、`packdata_inputs.py`、`packdata_updates.py`、`packdata_links.py`、`recex_packdata.py` | 按实例保存快照、检查安装输入、比对内容并关联记录。`client/packdata` 在客户端分批导出 NEI，`nei_capture.py` 校验并发布分版本快照，`nei_preview.py` 按槽筛选配方，按实际条件配对机型并保留各自的配方 ID。`nei_folding.py` 将重复变体分块压缩，保存单条 ID、输入输出索引与分组关系。检索、归属、版本比对和规划按 ID 还原原配方。`addon_origin.py` 分开记录注册证据和可选的原版差异，`project_catalog.py` 独立于游戏绑定选择已注册的项目。[采集与查询](../mcp-server/src/minecraft_codex_bridge/guides/packdata_zh.md) |
 | 产线规划 | `production_planner.py`、`factory_flow_runner.cjs` | 根据有限库存和配方生成工艺图，交给固定版本的本地求解器计算。[规划输入与验收](../mcp-server/src/minecraft_codex_bridge/guides/planner_zh.md) |
 | 生存物料工单 | `survival_order.py`、`survival_order_store.py`、`survival_gather.py`、`survival_storage.py` | 有界采集、定量搬运和按对话与工单持久化的中断对账 |
 | 领域实现 | 下表列出的任务/规划模块 | 状态机、几何和领域验收 |

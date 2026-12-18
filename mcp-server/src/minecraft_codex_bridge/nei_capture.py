@@ -16,7 +16,7 @@ import time
 from uuid import uuid4
 import zipfile
 
-from . import addon_origin, nei_folding, packdata, packdata_inputs, packdata_updates
+from . import addon_origin, nei_folding, nei_preview, packdata, packdata_inputs, packdata_updates
 from .bridge import BridgeClient, Configuration
 from .project_catalog import ID, _identity, _inside, current, profile
 
@@ -247,10 +247,12 @@ def refold(project, version, addon=None):
         raise ValueError("Publish the selected NEI profile before indexing it")
     manifest = packdata._read(previous.parent / "manifest.json")
     with closing(sqlite3.connect(packdata.readonly_uri(previous), uri=True)) as db:
-        old = packdata._status(db)["nei"].get("neiFolding", {})
-    if old.get("version") == nei_folding.VERSION:
-        return {"profile": identity, "snapshotId": previous.parent.name, "alreadyIndexed": True, "neiFolding": old}
-    if old:
+        source = packdata._status(db)["nei"]
+        old = source.get("neiFolding", {})
+    if old.get("version") == nei_folding.VERSION and nei_preview.indexed(source):
+        return {"profile": identity, "snapshotId": previous.parent.name, "alreadyIndexed": True,
+                "neiFolding": old, "neiPreview": source["neiPreview"]}
+    if old and old.get("version") != nei_folding.VERSION:
         raise ValueError("Unsupported grouping format. Import a complete NEI export to rebuild the index.")
     with tempfile.TemporaryDirectory(prefix="bridgenh-index-") as temp:
         stage = Path(temp)
@@ -267,7 +269,9 @@ def refold(project, version, addon=None):
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 stamp = json.loads(db.execute("SELECT info FROM sources WHERE dataset='nei'").fetchone()[0])
-                stamp["neiFolding"] = stats = nei_folding.build(db, stamp["revision"])
+                if not old:
+                    stamp["neiFolding"] = nei_folding.build(db, stamp["revision"])
+                stamp["neiPreview"] = nei_preview.build(db)
                 db.execute("UPDATE sources SET info=? WHERE dataset='nei'", (packdata._json(stamp),))
             db.execute("VACUUM")
             if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
@@ -280,13 +284,13 @@ def refold(project, version, addon=None):
             if count != stamp["counts"]["recipe"]:
                 raise ValueError("Incomplete NEI recipe index")
         revision = uuid4().hex
-        manifest.update(previous=previous.parent.name, revision=revision, indexChange="neiFolding")
+        manifest.update(previous=previous.parent.name, revision=revision, indexChange="neiPreview" if old else "neiFolding")
         manifest["sha256"]["catalog.sqlite3"] = digest(dbfile)
         packdata_inputs._write_json(stage / "manifest.json", manifest)
         _publish(directory, identity, previous, stage, revision, manifest)
         return {"profile": identity, "snapshotId": revision, "previous": previous.parent.name,
                 "previousBytes": previous.stat().st_size, "indexBytes": dbfile.stat().st_size,
-                "neiFolding": stats, "counts": stamp["counts"]}
+                "neiFolding": stamp["neiFolding"], "neiPreview": stamp["neiPreview"], "counts": stamp["counts"]}
 
 
 def refresh(project, instance, version, archive, *, export_id=None, mode="background", timeout=7200,

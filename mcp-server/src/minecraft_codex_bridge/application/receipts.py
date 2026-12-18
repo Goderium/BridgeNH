@@ -77,6 +77,31 @@ def partial_card(value):
     return card
 
 
+def _recipe_previews(data):
+    # Keep both machine-specific IDs, selection conditions and the actual continuation position.
+    page = {**pick(data, "preview profile revision snapshotId nextOffset"), "results": []}
+    for row in data["results"]:
+        if size(page) + size(row) + 2 > 850:
+            if page["results"]:
+                break
+            # Keep exact keys and quantities ahead of localized labels on long addon records.
+            short = dict(row)
+            for key in ("inputs", "outputs"):
+                if key in row:
+                    short[key] = [s[:2] if len(s) <= 3 else [*s[:2], None, *s[3:]] for s in row[key]]
+            if size(page) + size(short) + 2 <= 850:
+                row = short
+            else:
+                head = pick(row, "id handler also origin delta circuit eut ticks special fake")
+                if size(page) + size(head) + 2 > 820:
+                    head = pick(row, "id handler origin delta")
+                row = {**head, "detailsRequired": True}
+        page["results"].append(row)
+    if len(page["results"]) < len(data["results"]):
+        page["nextOffset"] = data.get("offset", 0) + len(page["results"])
+    return page
+
+
 def project(name, data, refs):
     if not isinstance(data, dict):
         return data
@@ -84,6 +109,8 @@ def project(name, data, refs):
                                   data.get("kind") == "recipe" or "recipe" in data.get("links", {})):
         if size(data) <= 870:
             return data
+        if data.get("preview"):
+            return _recipe_previews(data)
         summary = pick(data, "available profile projectId snapshotId revision latestUpdateId refreshRecommended origin delta")
         if "evidence" in data:
             summary["evidence"] = pick(data["evidence"], "basis frame traceIndex displayOwners class resource")
@@ -94,6 +121,8 @@ def project(name, data, refs):
             summary["addonRows"] = {k: sum(v["breakdown"].get("addon", {}).values())
                                     for k, v in data["attribution"]["counts"].items()}
         if "results" in data:
+            if "previewArgs" in data and size(data["previewArgs"]) < 175:
+                summary["previewArgs"] = data["previewArgs"]
             summary["results"] = []
             for item in data["results"]:
                 if size(summary) + size(item) > 740:

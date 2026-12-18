@@ -12,7 +12,7 @@ import sqlite3
 import subprocess
 import time
 
-from . import nei_folding
+from . import nei_folding, nei_preview
 from .bridge import BridgeError
 from .packdata_links import OPTIONAL, book_edges, edges, link, optional_entries, related
 
@@ -239,6 +239,7 @@ def import_dataset(db, directory, dataset, metadata, *, instance=None):
     if dataset == "nei":
         stamp["handlerReadMethods"] = coverage
         stamp["neiFolding"] = nei_folding.build(db, stamp["revision"])
+        stamp["neiPreview"] = nei_preview.build(db)
     db.execute("INSERT OR REPLACE INTO sources VALUES(?,?)", (dataset, _json(stamp)))
     return stamp
 
@@ -316,6 +317,11 @@ def query(path, args):
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         sources = _status(db)
+        preview_index = nei_preview.indexed(sources.get("nei", {}))
+        if action == "preview":
+            args = {**args, "kind": "recipe"}
+        if preview_index and (args.get("kind") == "recipe" or action == "related" and not args.get("kind")):
+            args = nei_preview.normalize(db, args)
         has_origin = bool(args.get("addon") and db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='addon_info'").fetchone())
         if ("origin" in args or "delta" in args) and (not has_origin or args.get("kind") not in ("handler", "item", "recipe")):
@@ -363,6 +369,10 @@ def query(path, args):
         base.update(kind=kind, indexedAt=sources[dataset]["indexedAt"], revision=revision)
         attributed = has_origin and kind in ("handler", "item", "recipe")
         offset = args.get("offset", 0)
+        if action == "preview":
+            if not preview_index:
+                raise BridgeError("PACKDATA_REINDEX_REQUIRED", "Run project-fold or update the instance NEI index.")
+            return nei_preview.preview(db, args, base, attributed)
         if action == "get":
             row = db.execute("SELECT payload FROM entries WHERE kind=? AND ref=?", (kind, args["id"])).fetchone()
             if row is None:
@@ -431,25 +441,15 @@ def query(path, args):
                 cond.append(f"NOT EXISTS (SELECT 1 FROM recipe_handlers r WHERE r.entry=e.id "
                             f"AND r.handler IN ({placeholders}))")
                 params.extend(sorted(nei_folding.DISPLAY))
-            clause = ["resource=?"]
-            params.append(resource)
-            if "direction" in args:
-                clause.append("direction=?")
-                params.append(args["direction"])
-            if "metadata" in args:
-                clause.append("meta IN (?,32767)")
-                params.append(args["metadata"])
-            selected = "SELECT entry FROM ingredients WHERE " + " AND ".join(clause)
-            if kind == "recipe" and args.get("direction") in (None, "input") and not resource.startswith(("ore:", "fluid:")):
-                membership = "SELECT ore FROM item_ores WHERE resource=?"
-                params.append(resource)
-                if "metadata" in args:
-                    membership += " AND meta IN (?,32767)"
-                    params.append(args["metadata"])
-                selected += f" UNION SELECT entry FROM ingredients WHERE direction='input' AND resource IN ({membership})"
+            selected = nei_preview.ingredient_sql(resource, args.get("direction"), args.get("metadata"), params,
+                                                   ore_members=kind == "recipe")
             cond.append("e.id IN (" + selected + ")")
         limit = args.get("limit",12)
         order = "e.id"
+        if (kind == "recipe" and preview_index and resource and not handler
+                and not args.get("expand") and not args.get("groupId")):
+            tables += " JOIN recipe_handlers h ON h.entry=e.id"
+            order = nei_preview.preference(args, params) + ", e.id"
         if kind == "item" and q and "projectId" in args:
             # Avoid paging through compounds to find the requested localized item.
             order = "(e.title = ? COLLATE NOCASE) DESC, e.id"
@@ -472,6 +472,10 @@ def query(path, args):
             results.append(entry)
         if offset:
             base["offset"] = offset
+        if kind == "recipe" and preview_index and resource and args.get("direction") in ("input", "output"):
+            key = resource if "metadata" not in args else f"{resource}@{args['metadata']}"
+            base["previewArgs"] = {"action": "preview", args["direction"] + "s": [key],
+                                   **{k: args[k] for k in ("handler", "origin", "delta", "prefer") if k in args}}
         return {**base, "results": results, "nextOffset": offset+len(results) if len(rows)>len(results) else None}
 
 

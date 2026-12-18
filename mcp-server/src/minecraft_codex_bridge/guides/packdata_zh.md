@@ -25,6 +25,22 @@
 
 配方检索接受注册名、`fluid:<name>` 或 `ore:<key>`。按物品查询 NEI 输入时，也检索已知矿辞成员和导出的替代项。数量、概率、零数量催化物和处理器专用条件以原记录为准。RecEx 的 `registry_recipe` 保留独立导出器中的注册表记录、来源类别和机器名称；其收录范围可能与 NEI 不同。
 
+## 批量预览配方
+
+使用 `action="preview"` 直接按 `inputs`、`outputs` 或一批配方 `ids` 检索。多项条件须同时满足。每个物品或流体占一个槽，同一槽的互选项不能算作两份原料。用 `exactInputs=true` 排除需要其他原料的方案，单独用 `circuit` 指定零消耗电路的配置值。
+
+```json
+{"action":"preview","inputs":["fluid:hydrochloricacid_gt5u","fluid:nitricacid"],"outputs":["fluid:aqua regia"],"exactInputs":true}
+{"action":"preview","outputs":["fluid:aqua regia"],"prefer":"small"}
+{"action":"preview","outputs":["fluid:aqua regia"],"handler":"gt.recipe.mixer"}
+```
+
+优先使用 `注册名@元数据` 和 `fluid:注册键`。也可输入快照内唯一的物品或流体全名、流体注册键或带元数据的 NEI 流体展示栈。同名候选需指定准确键。跨版本查询重新确认显示名与流体编号。按资源搜索返回的 `previewArgs` 可与原项目和版本选择参数组合使用。
+
+化学反应釜、搅拌机、离心机、电解机和脱水机的大小机型默认优先列出大机器。前期可用 `prefer="small"` 优先列出小机器。两种排序都保留其他机型的方案。限定可用设备时使用 `handler`。只有导出条件完全一致的对应记录才共用预览，`also` 列出另一机型的真实配方 ID。流体与单元、用量、电路、概率、耗时和功耗不同的方案分别列出。`expand=true` 按原记录逐条显示。
+
+输入和输出槽依次列出资源键、数量、可用的显示名、概率、连续相同概率槽的数量。流体量以 mB 计。紧凑模式按 `nextOffset` 续查，批量查看时可在外层指定 `detail="full"`。预览标记 `detailsRequired` 时按配方 ID 读取原记录，核对互选项或附加条件。
+
 ## 配方分组与追溯
 
 浏览配方时，匠魂部件、伪装板、外观变体、工具组合、回收和说明页等重复记录默认分组。矿石加工仅合并除输入矿石身份外条件一致的变体。熔炉与高炉的相同配方按设备配对，指定设备时分别列出。物品保留独立记录。

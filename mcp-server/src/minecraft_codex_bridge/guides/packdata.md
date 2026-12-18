@@ -25,6 +25,22 @@
 
 Recipe searches accept registry names, `fluid:<name>` or `ore:<key>`. NEI item input queries include known ore memberships and exported alternatives. Read quantities, probabilities, zero-count catalysts and handler-specific conditions in the original record. RecEx `registry_recipe` preserves the independent exporter’s registry row, source type and machine. Its coverage can differ from NEI.
 
+## Batch recipe previews
+
+Use `action="preview"` with `inputs`, `outputs` or a batch of recipe `ids`. All filters apply together. Each requested item or fluid must occupy a distinct slot. Alternatives in one slot count once. Set `exactInputs=true` to exclude additional ingredients and `circuit` to select a zero-count circuit setting.
+
+```json
+{"action":"preview","inputs":["fluid:hydrochloricacid_gt5u","fluid:nitricacid"],"outputs":["fluid:aqua regia"],"exactInputs":true}
+{"action":"preview","outputs":["fluid:aqua regia"],"prefer":"small"}
+{"action":"preview","outputs":["fluid:aqua regia"],"handler":"gt.recipe.mixer"}
+```
+
+Prefer `registryName@metadata` and `fluid:registryKey`. You can also use unique exact item or fluid names in this snapshot, bare fluid keys or an NEI fluid display stack with metadata. Select an exact key for ambiguous names. Check names and fluid numbers again when changing versions. Combine the `previewArgs` from a resource search with the original project and version selectors.
+
+Large machines appear first for chemical reactors, mixers, centrifuges, electrolyzers and dehydrators. Use `prefer="small"` for early-game machines. Both rankings retain other routes. Set `handler` to restrict results to one machine. Only matching exported conditions on counterpart machines share a preview. The `also` field lists the other machine's actual recipe ID. Fluid and cell inputs, amounts, circuit settings, chances, time and power must agree. Set `expand=true` to show separate records.
+
+Input and output slots list resource key, amount, optional display name, chance and the number of consecutive identical chance slots, in that order. Fluid amounts are in mB. Follow `nextOffset` in compact mode or set `detail="full"` on the outer call for batch results. If a preview marks `detailsRequired`, read the recipe by ID for alternatives or additional conditions.
+
 ## Recipe groups and dependencies
 
 Browsing groups repetitive entries such as tool parts, facades, decorative variants, tool combinations, recycling and reference pages. Ore processing variants must agree on every condition except the input ore identity. Matching furnace and blast furnace rows pair across devices. Selecting a device lists its own recipes. Items retain separate records.
