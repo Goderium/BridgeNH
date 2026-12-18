@@ -10,7 +10,7 @@ _GROUPS = {
         "mcb_plan_visits", "mcb_chest_transfer", "mcb_transfer_whole_stack", "mcb_inventory_moves",
         "mcb_ae_configure", "mcb_ae_install", "mcb_ae_order", "mcb_ae_material_source", "mcb_recipe_once",
         "mcb_world_inspect_many", "mcb_world_tiles", "mcb_world_structure", "mcb_machine_inspect", "mcb_machine_watch",
-        "mcb_blueprint_build", "mcb_placement_preflight", "mcb_plan_production", "mcb_recipe_query", "mcb_packdata",
+        "mcb_blueprint_build", "mcb_placement_preflight", "mcb_plan_production", "mcb_recipe_query", "mcb_packdata", "mcb_nei_export",
     }),
     "creative": frozenset({"mcb_supply_items", "mcb_copy_block"}),
     "debug": frozenset({"mcb_machine_work", "mcb_teleport", "mcb_flight_check", "mcb_machine_capture",

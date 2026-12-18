@@ -46,6 +46,8 @@ def limits(spec, policy):
     if ro and (op in MUTATE or name in COMPOSITE_WRITES):
         return None
     props = {}
+    if op == "nei.export" and ro:
+        props["action"] = {"enum": ["status", "cancel"]}
     if op == "nei.item_action" and not supply:
         props["action"] = {"enum": ["search", "ghost_pick", "release"]}
     if name in ("blueprint_build", "recipe_once") and not supply:

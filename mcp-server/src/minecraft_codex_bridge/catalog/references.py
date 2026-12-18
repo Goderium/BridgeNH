@@ -6,6 +6,7 @@ PACK_KINDS = ["chapter", "quest", "guide", "recipe", "handler", "item", "structu
 PACK_REVISION = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
 PACK_TERM = {"type": "string", "minLength": 1, "maxLength": 256}
 PACK_PAGE = {"offset": integer(0, 10000000), "limit": integer(1, 32)}
+EXPORT_ID = {"type": "string", "pattern": "^[a-f0-9]{32}$", "maxLength": 32}
 PACK_LOOKUP = ToolSpec("mcb_packdata", None,
     "Read the bound instance's execution database offline. status reports indexed datasets and their last recorded input checks. related finds exact structured item "
     "references across recipes, quests, guides, structures and an independent RecEx registry snapshot. search returns IDs for get. "
@@ -29,3 +30,14 @@ PACK_LOOKUP = ToolSpec("mcb_packdata", None,
                     {"if":{"required":["handler"]},"then":{"properties":{"kind":{"const":"recipe"}}}}]},
         obj({"action":{"const":"get"}, "kind":{"enum":PACK_KINDS}, "id":{"type":"string","minLength":1,"maxLength":512},
              "expectedRevision":PACK_REVISION, "offset":integer(0,4194304)}, ["action","kind","id"])]}, True)
+
+NEI_EXPORT = ToolSpec("mcb_nei_export", "nei.export",
+    "Capture public NEI rows on the bound client into a fixed temporary folder. Use a fresh 32-hex exportId for start. "
+    "Poll status or cancel with that ID. Publish separately with update_packdata.py project-nei. See packdata.",
+    obj({"action": {"enum": ["start", "status", "cancel"]}, "exportId": EXPORT_ID,
+         "expectedSessionId": {"type": "string", "minLength": 1, "maxLength": 128},
+         "mode": {"enum": ["background", "dedicated"]},
+         "handlers": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": True, "items": PACK_TERM}},
+        ["action", "exportId"]) | {"if": {"properties": {"action": {"const": "start"}}},
+        "then": {"required": ["expectedSessionId"]},
+        "else": {"propertyNames": {"enum": ["action", "exportId"]}}}, idempotent=False)

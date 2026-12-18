@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from .compaction_cursor import SPEC as COMPACTION_CURSOR
-from .catalog.references import PACK_LOOKUP
+from .catalog.references import PACK_LOOKUP, NEI_EXPORT
 from .catalog.planner import PRODUCTION_PLAN_SCHEMA
 from .catalog.survival_order import SURVIVAL_ORDER
 from .catalog.common import (
@@ -200,7 +200,7 @@ TOOLS.append(ToolSpec(
 ))
 TOOLS.extend([
     ToolSpec("mcb_launch", None, "Fixed configured Minecraft 1.7.10 Prism instance only. action=launch (default) checks duplicate Java clients, starts/reuses normal Prism and dispatches once under a cross-process mutex. No login, arbitrary commands or native input. action=status is read-only: bounded health/process observation once per second or slower, retaining exact instance binding even without runtime.json; never starts/stops a process or loads a world. After LAUNCH_NOT_OBSERVED, dispatch timeout, or post-dispatch query failure use action=status, including from a fresh MCP connection. Java started is not bridge/world ready; absent Java or inspection failure never permits replay. windowMode=minimized (default, taskbar), background (visible without activation) or normal applies only to launch; writes the selected instance startup preference, also used by manual Prism starts. Requires client window-controls v2. Prism prelaunch dialogs remain launcher-controlled and can take keyboard focus. Requested mode is not confirmation; inspect mcb_window after startup. timeout_ms applies only to status. Read startup/readiness/windowExpired; continue status or bounded logs when unresolved.", {**obj({"action": {"enum": ["launch", "status"], "default": "launch"}, "windowMode": {"enum": ["background", "minimized", "normal"], "default": "minimized"}, "timeout_ms": {**integer(1000, 60000), "default": 30000}}), "allOf": [{"if": {"required": ["windowMode"]}, "then": {"properties": {"action": {"const": "launch"}}}}], "if": {"required": ["timeout_ms"]}, "then": {"required": ["action"], "properties": {"action": {"const": "status"}}}}),
-    PACK_LOOKUP,
+    PACK_LOOKUP, NEI_EXPORT,
     ToolSpec("mcb_plan_production", None, "Plan one finite production order against the bound instance's frozen NEI recipes. "
         "Specify target, physical inventory, machine pools and horizon. The local Factory Flow solver computes load and flow. "
         "Pin recipe choices and expectedRevision for reproducibility. See mcb_help(topic=planner).", PRODUCTION_PLAN_SCHEMA, True),

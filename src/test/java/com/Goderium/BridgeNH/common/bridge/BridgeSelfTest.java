@@ -134,6 +134,7 @@ public class BridgeSelfTest {
     public static void main(String[] args) throws Exception {
         checks += OperationPolicySelfTest.run();
         checks += GoalTasksSelfTest.run();
+        checks += com.Goderium.BridgeNH.client.packdata.ExportSelfTest.run();
         WorldScanTests.coldProbe();
         schedulerTests();
         renderQueueTests();

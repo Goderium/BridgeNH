@@ -99,6 +99,7 @@ import com.Goderium.BridgeNH.common.world.WorldScan;
 import com.Goderium.BridgeNH.config.FlightPolicy;
 import com.Goderium.BridgeNH.config.OperationPolicies;
 import com.Goderium.BridgeNH.config.OperationPolicyRules;
+import com.Goderium.BridgeNH.client.packdata.NeiExport;
 import com.Goderium.BridgeNH.config.QaPolicy;
 import com.Goderium.BridgeNH.config.ScanSettings;
 import com.Goderium.BridgeNH.config.TeleportPolicy;
@@ -240,6 +241,7 @@ public class GameBridge {
         Minecraft client = Minecraft.getMinecraft();
         background.forceRelease(client, () -> {
             goals.interrupt("manual_override");
+            neiExport.interrupt("manual_override");
             lifecycle.cancelBeforeStart();
             NeiModifierHold.clear("manual_override");
             releaseInput();
@@ -260,6 +262,7 @@ public class GameBridge {
     private final HorizonQaAdapter qa = new HorizonQaAdapter();
     private final RecipeQueryAdapter recipes = new RecipeQueryAdapter();
     private final RecipeQueryAdapter clientRecipes = new RecipeQueryAdapter();
+    private final NeiExport neiExport = new NeiExport();
     private final MachineObservationCapture machineCaptures = new MachineObservationCapture();
     private final AeOrderAdapter aeOrders = new AeOrderAdapter();
     private volatile long scanEpoch;
@@ -548,7 +551,10 @@ public class GameBridge {
         if (GoalTasks.CONTROL.equals(operation)) {
             if ("task.handoff".equals(JsonData.string(args, "goal"))) {
                 goals.interrupt("manual_override");
-                return clientQueue.await(clientQueue.submit(() -> localControl("background", false), 2000, control), 2000);
+                return clientQueue.await(clientQueue.submit(() -> {
+                    neiExport.interrupt("manual_override");
+                    return localControl("background", false);
+                }, 2000, control), 2000);
             }
             return goals.control(args);
         }
@@ -1455,6 +1461,7 @@ public class GameBridge {
         }
         if (event.phase == TickEvent.Phase.START) {
             clientTicks++;
+            neiExport.tick(client, references.epoch(), policies.revision());
             if (emergencyKey != null) {
                 if (!keyboardBound) {
                     PhysicalKeyboardEvents.bind(this::consumeEmergencyKey);
@@ -1701,6 +1708,8 @@ public class GameBridge {
                 GuiScreen tooltipScreen = requireGui(client, args);
                 return GuiDataAdapter.tooltip(client, tooltipScreen, args,
                         nativeButtons(tooltipScreen));
+            case "nei.export":
+                return neiExport.command(client, args, sessionId, references.epoch(), policies.revision());
             case "nei.inspect":
             case "nei.view":
             case "nei.bookmarks":

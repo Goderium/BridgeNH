@@ -26,6 +26,7 @@ public final class OperationPolicyRules {
         if ("player.flight_check".equals(operation)) return !"probe".equals(text(args, "action"));
         if (READ.contains(operation) || MACHINE.contains(operation) || RequestRegistry.readOnly(operation)) return true;
         switch (operation) {
+            case "nei.export": return !"start".equals(text(args, "action"));
             case "client.recording": case "agent.dialogue": case "client.compaction_cursor": case "player.task": return true;
             case "ae.order": return "status".equals(text(args, "action"));
             case "world.scan_config": return args.entrySet().isEmpty();
@@ -91,13 +92,17 @@ public final class OperationPolicyRules {
             check(primitive, new JsonObject(), policies, authority, creative, canTp);
             return;
         }
-        if (control(operation)) return;
+        if (control(operation) || ("nei.export".equals(operation) && !"start".equals(text(args, "action")))) return;
         if (QaPolicy.discovery(operation, args)) return;
         require(policies.inspect().get("available").getAsBoolean(), "Fix and reload policies.json before world operations.");
         JsonObject selected = policies.selected();
         boolean readOnly = flag(selected, "readOnly");
         boolean supply = policies.permits("supply") && (creative || canTp);
         boolean direct = policies.permits("direct") && authority && (creative || canTp);
+        if ("nei.export".equals(operation)) {
+            require(!readOnly, "Read-only policy refuses new NEI file exports.");
+            return;
+        }
         boolean mutation = false;
         if (operation.startsWith("qa.")) {
             QaPolicy.check(operation, args, policies.qaLevel(), readOnly, text(selected, "movement"), authority,

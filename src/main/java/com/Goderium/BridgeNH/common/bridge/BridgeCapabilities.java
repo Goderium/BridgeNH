@@ -48,7 +48,7 @@ public final class BridgeCapabilities {
             "survival.food", "client.diagnostics", "client.window", "client.window_action", "client.compaction_cursor", "client.mods", "client.messages", "client.recording", "registry.items", "registry.item", "registry.variants",
             "world.inspect_many", "world.tiles", "machine.set_working", "dev.teleport", "client.worlds", "client.load_world",
             "client.connect", "client.leave_world", "client.exit", "client.background", "client.mouse", "client.unfocused", "world.scan_config",
-            "world.structure", "gui.tooltip", "nei.inspect", "nei.view", "nei.bookmarks", "nei.bookmark_action", "research.read", "survival.gather_observe", "quest.progress", "quest.step", "survival.storage_count", "survival.storage_receipt", "survival.storage_open", "survival.storage_move", "nei.open", "nei.navigate", "nei.item_action", "nei.preview_control", "recipes.query", "machine.inspect", MachineObservationCapture.OPERATION, "waila.inspect",
+            "world.structure", "gui.tooltip", "nei.inspect", "nei.view", "nei.export", "nei.bookmarks", "nei.bookmark_action", "research.read", "survival.gather_observe", "quest.progress", "quest.step", "survival.storage_count", "survival.storage_receipt", "survival.storage_open", "survival.storage_move", "nei.open", "nei.navigate", "nei.item_action", "nei.preview_control", "recipes.query", "machine.inspect", MachineObservationCapture.OPERATION, "waila.inspect",
             "ae.inspect", "ae.material_source", "ae.action", AeOrderAdapter.OPERATION, "gui.widgets", "gui.widget_action", "world.entities", "world.spatial", "input.bindings", "state.diff",
             "qa.catalog", "qa.run", "qa.status", "qa.results", "qa.command", "qa.cancel", "inventory.supply", "structure.survival_build"};
 
@@ -75,6 +75,7 @@ public final class BridgeCapabilities {
         for (String op : new String[]{GoalTasks.READ, GoalTasks.RUN, GoalTasks.SUBMIT, GoalTasks.CONTROL})
             capabilities.add(new JsonPrimitive(op));
         result.addProperty("nativeGoalVersion", 1);
+        result.addProperty("neiExportVersion", 1);
         result.addProperty("guardedNeiReads", true);
         result.add("capabilities", capabilities);
         result.addProperty("survivalFoodVersion", 1);

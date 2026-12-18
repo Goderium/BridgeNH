@@ -95,7 +95,7 @@ class ToolSpec:
 
 
 NONDESTRUCTIVE_OPERATIONS = frozenset({
-    "bridge.policy", "client.background", "client.mouse", "client.unfocused", "client.window_action",
+    "nei.export", "bridge.policy", "client.background", "client.mouse", "client.unfocused", "client.window_action",
     "player.look", "player.hotbar", "player.flight", "player.flight_check", "dev.teleport",
     "gui.pointer", "gui.open_inventory", "gui.open_baubles", "gui.open_pause_menu", "gui.close",
     "nei.open", "nei.navigate", "nei.preview_control", "world.scan_config",
