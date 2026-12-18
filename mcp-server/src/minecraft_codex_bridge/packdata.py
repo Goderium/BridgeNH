@@ -23,10 +23,22 @@ MAX_LINE = 4 * 1024 * 1024
 PAGE_CHARS = 6000
 
 
+def catalog_root(env) -> Path:
+    local = Path(env.get("LOCALAPPDATA") or Path.home() / ".local/share") / "MinecraftCodexBridge/packdata"
+    return Path(env.get("MCB_PACKDATA_ROOT") or local)
+
+
 def database(instance: Path, env) -> Path:
     key = hashlib.sha256(os.path.normcase(str(instance.resolve())).encode()).hexdigest()
-    local = Path(env.get("LOCALAPPDATA") or Path.home() / ".local/share") / "MinecraftCodexBridge/packdata"
-    return Path(env.get("MCB_PACKDATA_ROOT") or local) / key / "catalog.sqlite3"
+    return catalog_root(env) / key / "catalog.sqlite3"
+
+
+def readonly_uri(path):
+    uri = path.resolve().as_uri()
+    # SQLite treats a UNC host as an invalid URI authority. Put it in the path.
+    if uri.startswith("file://") and not uri.startswith("file:///"):
+        uri = "file:////" + uri[7:]
+    return uri + "?mode=ro"
 
 
 def bound_database(configuration) -> Path:
@@ -113,6 +125,9 @@ def _ingredients(row):
                 yield direction, _required(slot, "id"), slot.get("meta", -1)
             if "f" in slot:
                 yield direction, "fluid:" + _required(slot, "f"), -1
+            for alt in slot.get("alternatives", []):
+                if "f" in alt:
+                    yield direction, "fluid:" + _required(alt, "f"), -1
             if "ore" in slot:
                 yield direction, "ore:" + _required(slot, "ore"), -1
             for alt in slot.get("any", []):
@@ -186,6 +201,8 @@ def import_dataset(db, directory, dataset, metadata, *, instance=None):
     info = metadata.get(dataset)
     if not isinstance(info, dict) or type(info.get("format")) is not int or info["format"] != 1:
         raise ValueError(f"{dataset}: expected a version 1 meta.json section")
+    if dataset == "nei" and (info.get("partial") or info.get("selection")):
+        raise ValueError("A partial NEI capture cannot replace a catalog")
     for kind in DATASETS[dataset]:
         db.execute("DELETE FROM entries WHERE kind=?", (kind,))
     if dataset == "nei" and "tooltips" in metadata:
@@ -291,7 +308,7 @@ def query(path, args):
             from .packdata_updates import query_updates
             return query_updates(path, args)
         raise BridgeError("PACKDATA_MISSING", "Prepare the selected instance's local catalog. See mcb_help(topic=packdata).")
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+    with closing(sqlite3.connect(readonly_uri(path), uri=True, timeout=2)) as db:
         deadline = time.monotonic() + 3
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 10000)
         db.row_factory = sqlite3.Row
@@ -380,8 +397,13 @@ def query(path, args):
                 selected += f" UNION SELECT entry FROM ingredients WHERE direction='input' AND resource IN ({membership})"
             cond.append("e.id IN (" + selected + ")")
         limit = args.get("limit",12)
+        order = "e.id"
+        if kind == "item" and q and "projectId" in args:
+            # Avoid paging through compounds to find the requested localized item.
+            order = "(e.title = ? COLLATE NOCASE) DESC, e.id"
+            params.append(q)
         rows = db.execute("SELECT ref,title,lang FROM entries e WHERE " + " AND ".join(cond)
-                          + " ORDER BY e.id LIMIT ? OFFSET ?", (*params,limit+1,offset)).fetchall()
+                          + " ORDER BY " + order + " LIMIT ? OFFSET ?", (*params,limit+1,offset)).fetchall()
         results = []
         size = 0
         for r in rows[:limit]:
@@ -418,6 +440,8 @@ def main(argv=None):
             from .validation import validate_tool_arguments
             arguments = json.loads(args.args)
             validate_tool_arguments("mcb_packdata", arguments)
+            if arguments.keys() & {"projectId", "gtnh", "addon"}:
+                raise ValueError("Use update_packdata.py project-get for versioned catalogs")
             report = query(database(instance, os.environ), arguments)
         else:
             from .packdata_updates import fetch_books, maintain

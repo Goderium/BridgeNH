@@ -1,6 +1,6 @@
 # Execution database
 
-`mcb_packdata` reads one bound Prism instance's published SQLite catalog, including while its game is closed. The default location on Windows is under `%LOCALAPPDATA%/MinecraftCodexBridge/packdata`. Use the same `MCB_PACKDATA_ROOT` for the importer and adapter when overriding it.
+`mcb_packdata` queries a project or the bound Prism instance offline. Windows stores local registrations and instance indexes under `%LOCALAPPDATA%/MinecraftCodexBridge/packdata` by default. Set the same `MCB_PACKDATA_ROOT` for the importer and adapter when overriding it.
 
 ## Choose the source
 
@@ -42,7 +42,7 @@ python scripts/update_packdata.py check-inputs --instance "<instance>" --dataset
 
 The last command hashes the selected instance's static inputs on demand. It records additions, removals and changes relative to an export carrying an input manifest. Older exports report unverified inputs. NEI checks cover mod JARs, scripts, selected GT configuration and Prism component metadata. Server-side overrides and dynamic recipe providers require live checks. For example, the AE2 facade handler can return a different number of display recipes across launches with identical recorded inputs. Compare the affected handler and recipe before revising a production plan. Routine catalog queries only read the most recent check.
 
-For a fresh NEI capture, use a stopped, isolated Windows Prism instance with the target pack, a JDK supporting `javac --release 8` and a production-remapped Alu JAR containing `alu.aiplayer.export.NeiExport`. Build the provider from the version listed in the [upstream export instructions](https://github.com/aruru-project/alu_gtnh_aiplayer/blob/2abfae1a423f407f36cd9f73c0ede81a01e9a706/docs/PACKDATA.md). The script launches that instance, loads a temporary world, captures the registered handlers and archives the world on exit. Use a new output directory for each capture. To review changes before publishing, run:
+For the legacy `fetch-nei` path, use a stopped, isolated Windows Prism instance with the target pack, a JDK supporting `javac --release 8` and a production-remapped Alu JAR containing `alu.aiplayer.export.NeiExport`. Build the provider from the version listed in the [upstream export instructions](https://github.com/aruru-project/alu_gtnh_aiplayer/blob/2abfae1a423f407f36cd9f73c0ede81a01e9a706/docs/PACKDATA.md). The script launches that instance, loads a temporary world, captures the registered handlers and archives the world on exit. Use a new output directory for each capture. To review changes before publishing, run:
 
 ```text
 python scripts/update_packdata.py fetch-nei --instance "<instance>" --provider-jar "<alu-exporter.jar>" --out "<workspace>/nei-new" --no-publish
@@ -61,3 +61,27 @@ For an independent [RecEx](https://github.com/GTNewHorizons/RecEx) export, insta
 python -m minecraft_codex_bridge.recex_packdata --instance "<instance>" --source "<export>/recipes.json" --mode compare
 python -m minecraft_codex_bridge.recex_packdata --instance "<instance>" --source "<export>/recipes.json" --mode update
 ```
+
+## Project NEI catalog
+
+Keep the database in a project directory outside the game. Run these commands from the source or extracted distribution with the adapter's Python environment. Register the directory once on each machine. Enter a world in the target client and wait for NEI to load before collecting.
+
+```text
+python scripts/update_packdata.py project-init --project "<project>"
+python scripts/update_packdata.py project-nei --project "<project>" --gtnh 2.9.2 --pack-zip "<official-prism.zip>" --instance "<instance>"
+python scripts/update_packdata.py project-get --project "<project>" --gtnh 2.9.2
+```
+
+`project-init` returns the local registration ID stored in `database/bridgenh.json`. In compact mode pass this ID to `mcb_call`. Offline project queries work without a game binding. Exact item names appear first. Use registry names and metadata to distinguish identical display names. Use `detail="full"` on the outer call for long recipes and audit records.
+
+```json
+{"tool":"mcb_packdata","args":{"projectId":"0123456789abcdef0123456789abcdef","gtnh":"2.9.2","action":"search","kind":"item","query":"铁板","limit":3}}
+```
+
+The base profile resides under `database/GTNH/<version>/base`. The same lookup accepts `addon="ID@version"` for an independent profile in `addons/<ID>/<version>`. Omitting the addon selects only the base. Omit `gtnh` when exactly one version matches. Otherwise read `status` to select a version. A missing profile never falls back to another version or the bound instance.
+
+`project-nei` publishes base profiles only. Supply the original Prism ZIP for the selected version. The importer compares mod and script hashes, permits BridgeNH, the matching IC2 library and omission of CraftPresence, defaultserverlist and darkerer. It records the archive hash, client mod versions, language and static input hashes. Use a clean pack configuration. The comparison cannot certify server overrides or runtime changes.
+
+The command prints an `exportId`. The default background mode spreads work over client ticks. Use `--mode dedicated` for a larger tick budget on a collection client. Keep the world, policy and language unchanged. If the caller stops waiting, query `mcb_nei_export` with `action="status"` and the same ID. Use `cancel` to stop the current job. After completion, add `--export-id <id>` to the original command to import without another scan. A capture started separately has only an import-time input check.
+
+For a selective export use `mcb_nei_export` with `action="start"`, a fresh 32-character lowercase hexadecimal `exportId`, `expectedSessionId` and up to 64 exact `handlers` keys. The client writes to `config/codexbridge/tmp/nei/<exportId>`. Only complete, unfiltered captures can replace a project catalog. Each revision contains the SQLite index, change summary and original NEI records with categorized copies. Queries follow `current.json` after verification.

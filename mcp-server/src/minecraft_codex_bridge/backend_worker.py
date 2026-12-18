@@ -235,7 +235,9 @@ class Worker:
             params["name"], params["arguments"] = name, arguments
         spec = TOOL_BY_NAME.get(name)
         conversation = self.client.configuration.conversation_binding
-        if conversation is not None and conversation["instancePath"] is None and spec is not None and name != "mcb_help":
+        offline = name == "mcb_packdata" and "projectId" in arguments
+        if (conversation is not None and conversation["instancePath"] is None and spec is not None
+                and name != "mcb_help" and not offline):
             try:
                 _validate(name, arguments)
             except BridgeError as error:

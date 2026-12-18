@@ -187,7 +187,9 @@ class Compact:
                 if event:
                     response["policyChange"] = event
                 return _result(response).model_dump(mode="json", by_alias=True, exclude_none=True)
-            if not bound:
+            offline = (public in ("mcb_call", "mcb_observe") and args.get("tool") == "mcb_packdata"
+                       and isinstance(args.get("args"), dict) and "projectId" in args["args"])
+            if not bound and not offline:
                 refuse("CLIENT_NOT_BOUND", "Bind this conversation to an explicit client first.")
             if name == "mcb_state" and args.get("op") == "receipt":
                 if not args.get("receiptId"):

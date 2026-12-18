@@ -330,7 +330,7 @@ def _process(db, baseline, instance, dataset, directory, update_id, mode, watche
 
 
 def _open_read(path):
-    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
+    return sqlite3.connect(packdata.readonly_uri(path), uri=True, timeout=10)
 
 
 def _enable_wal(db):
@@ -347,7 +347,7 @@ def _enable_wal(db):
             time.sleep(0.05)
 
 
-def maintain(instance, sources, *, mode="update", env=None, audit_file=None, preserve_coverage=False):
+def maintain(instance, sources, *, mode="update", env=None, audit_file=None, preserve_coverage=False, catalog_path=None):
     """Check source fingerprints, preview semantic changes or atomically publish all selected datasets."""
     started = time.monotonic()
     instance = Path(instance).resolve(strict=True)
@@ -355,7 +355,7 @@ def maintain(instance, sources, *, mode="update", env=None, audit_file=None, pre
         raise ValueError("Expected a Prism instance and check, compare or update mode")
     if not sources or sources.keys() - FILES.keys():
         raise ValueError("Select at least one named dataset")
-    path = packdata.database(instance, os.environ if env is None else env)
+    path = Path(catalog_path) if catalog_path is not None else packdata.database(instance, os.environ if env is None else env)
     if path.resolve().is_relative_to(instance):
         raise ValueError("Store the offline catalog outside the game installation")
     if audit_file:
@@ -372,7 +372,7 @@ def maintain(instance, sources, *, mode="update", env=None, audit_file=None, pre
     with closing(connection) as db, db:
         baseline = "main"
         if mode != "update" and path.is_file():
-            db.execute("ATTACH DATABASE ? AS previous", (path.resolve().as_uri() + "?mode=ro",))
+            db.execute("ATTACH DATABASE ? AS previous", (packdata.readonly_uri(path),))
             baseline = "previous"
         if mode == "update":
             _enable_wal(db)

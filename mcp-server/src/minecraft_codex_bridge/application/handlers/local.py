@@ -67,10 +67,9 @@ async def handle_knowledge(adapter, name, arguments, started_at):
 
 
 async def handle_packdata(adapter, name, arguments, started_at):
-    from ...packdata import bound_database, query
-    path = bound_database(getattr(adapter.client, "configuration", None))
+    from ...project_catalog import lookup
     try:
-        data = await anyio.to_thread.run_sync(query, path, arguments)
+        data = await anyio.to_thread.run_sync(lookup, getattr(adapter.client, "configuration", None), arguments)
     except (OSError, ValueError, sqlite3.Error) as error:
         raise BridgeError("PACKDATA_UNAVAILABLE", "The local pack index could not be read. See mcb_help(topic=packdata).") from error
     return _result({"ok": True, "data": data})

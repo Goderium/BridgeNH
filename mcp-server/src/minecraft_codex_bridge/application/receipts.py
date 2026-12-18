@@ -80,6 +80,32 @@ def partial_card(value):
 def project(name, data, refs):
     if not isinstance(data, dict):
         return data
+    if name == "mcb_packdata" and ("profile" in data or "projectId" in data):
+        if size(data) <= 870:
+            return data
+        summary = pick(data, "available profile projectId snapshotId revision latestUpdateId refreshRecommended")
+        if "results" in data:
+            summary["results"] = []
+            for item in data["results"]:
+                if size(summary) + size(item) > 740:
+                    break
+                summary["results"].append(item)
+            summary["nextOffset"] = data.get("nextOffset")
+            if len(summary["results"]) < len(data["results"]):
+                if summary["results"]:
+                    summary["nextOffset"] = data["offset"] + len(summary["results"])
+                else:
+                    summary.pop("nextOffset", None)
+                    summary["detailsRequired"] = True
+        elif "datasets" in data:
+            if "lastUpdate" in data:
+                summary["lastUpdate"] = pick(data["lastUpdate"], "id changedSinceKnown")
+            summary["datasets"] = {key: pick(row, "counts revision") for key, row in data["datasets"].items()}
+        else:
+            summary["detailsRequired"] = True
+        if size(summary) > 850:
+            return {**pick(data, "profile snapshotId"), "detailsRequired": True}
+        return summary
     if name.startswith("mcb_goal_"):
         envelope = pick(data, "status taskId revision phase replayAllowed outcomeUnknown completedSteps queued requestId resultExpired")
         detail = data.get("result", data)

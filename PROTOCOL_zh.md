@@ -126,6 +126,8 @@ GUI 读取只覆盖支持的公开按钮/槽位/控件，先检查 coverage。�
 
 NEI 读取当前 handler/原始配方引用及实际 PositionedStack，分页是当前可见引用而非全局配方图。配方原始消耗、概率、条件和显示超频分别记录；截断前尚未访问的输出不能视为空。语义查询、整方收藏、overlay 和面板操作必须使用各自支持参数；整方 bookmark 不等于物品级收藏。
 
+`nei.export` 在 `neiExportVersion=1` 时支持 `{action,exportId,expectedSessionId?,mode?,handlers?}`，用于启动、查询或取消当前客户端的 NEI 采集。详见[项目数据库](mcp-server/src/minecraft_codex_bridge/guides/packdata_zh.md)。
+
 `nei.bookmarks` 只读当前书签页、分组、可见行、精确条目及保留状态；`nei.bookmark_action` 在匹配 `screenId/contextToken` 后调用 NEI 原生方法，完成增删、分组、排序、调量、页面选择及跨页任务清理。配方书签按同组、同一命名空间中的整份配方删除，包含输入、输出和关联物品，不扩展到其他位置的独立收藏。观察上限为 64 页/4096 项，单页最多返回 128 项，单次删除最多 512 项。以 `taskId` 与 temporary/permanent/future 记录临时、永久和待用归属；自动清理保护未登记或保留项及其关联配方。明确不再需要保留项后，显式删除使用 `releaseRetained=true`。客户端/世界/原生对象重载后丢失归属的条目保持未知并保留。只请求原生保存，不以内存回读代替磁盘持久化验收；部分失败先核对，不重放。具体参数见[原生书签管理](mcp-server/src/minecraft_codex_bridge/guides/nei_zh.md#原生书签管理)。
 
 AE 真实物品槽、网络 resourceId、VirtualMESlot 和幽灵样板各自独立。数量保持十进制 long 字符串，动作解析保留完整实际 NBT。取存、样板编辑、预览、启动、CPU 管理和远端接口操作使用正常容器/网络路径；提交后等待同步再读。订单续查沿用同一身份；服务端已交付但客户端未同步时只等待，不再次取货。CPU 取消不证明接口缓存和机器已经清空。兼容工具 `mcb_ae_configure`、`mcb_ae_install` 和 `mcb_ae_order` 分别处理配置、部件安装与可续查订单。

@@ -11,7 +11,7 @@ import sqlite3
 import stat
 import tempfile
 
-from .packdata import database, _file_state, _read
+from .packdata import database, _file_state, _read, readonly_uri
 from .quest_packdata import _mode
 
 # Paths are relative to the instance. Only static definitions enter the manifest.
@@ -153,7 +153,7 @@ def check_install(instance, datasets, env=None):
     if not path.is_file():
         raise ValueError("No published catalog for this instance")
     saved = {}
-    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+    with closing(sqlite3.connect(readonly_uri(path),uri=True)) as db:
         db.execute("BEGIN")
         has_baselines = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pack_input_baselines'").fetchone()
         for dataset in datasets:

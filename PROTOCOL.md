@@ -212,6 +212,7 @@ Individual tools and script-driven tests remain supported.
 | `client.window_action` | `{expectedSessionId,expectedWindowId,expectedMode,action:"maximize"\|"restore"\|"windowed"\|"minimize"\|"resize",width?,height?}` | Guarded runtime native window request; no OS input, implicit fullscreen transition or configuration save |
 | `gui.inspect` | `{waitFor?:{timeoutMillis?,conditions?}}` | Current screen, public buttons/container slots and supported widgets; optional guarded native synchronization wait |
 | `gui.tooltip` | `{screenId,slot?,x?,y?,advanced?}` | Current client item/widget tooltip; exactly one real slot or a complete coordinate pair |
+| `nei.export` | `{action,exportId,expectedSessionId?,mode?,handlers?}` | `neiExportVersion=1`. Start, poll or cancel one client-local NEI capture. See [project catalogs](mcp-server/src/minecraft_codex_bridge/guides/packdata.md). |
 | `nei.inspect` | `{screenId,offset?,limit?,includeTooltips?,advanced?}` | Bounded current NEI handler/stack and supported GT recipe/display data |
 | `nei.open` | `{screenId,mode,source,...}` | Native crafting/usage query for a precise registry/inventory/container/current-recipe stack |
 | `nei.navigate` | `{screenId,action,index?}` | Native handler/page selection or back |

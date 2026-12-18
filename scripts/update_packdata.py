@@ -1,4 +1,4 @@
-"""Maintain the static quest book, GuideNH, NEI and tooltip catalogs for one Prism instance."""
+"""Maintain offline pack catalogs for projects and Prism instances."""
 import argparse
 import json
 import os
@@ -19,6 +19,23 @@ from minecraft_codex_bridge.validation import validate_tool_arguments
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
+    for action, description in (("project-init", "Register one project directory for offline lookup."),
+                                ("project-nei", "Publish a verified base NEI snapshot from a running BridgeNH client."),
+                                ("project-get", "Query a project offline using mcb_packdata arguments.")):
+        command = sub.add_parser(action, help=description)
+        command.add_argument("--project", required=True, type=Path)
+        command.add_argument("--catalog-root", type=Path, help="Local registration root (MCB_PACKDATA_ROOT)")
+        if action == "project-nei":
+            command.add_argument("--instance", required=True, type=Path)
+            command.add_argument("--pack-zip", required=True, type=Path, help="Original GTNH Prism archive")
+            command.add_argument("--gtnh", required=True)
+            command.add_argument("--mode", choices=["background", "dedicated"], default="background")
+            command.add_argument("--timeout", type=int, default=7200)
+            command.add_argument("--export-id", help="Import an existing full BridgeNH capture without starting another")
+        if action == "project-get":
+            command.add_argument("--gtnh")
+            command.add_argument("--addon", help="Exact addon ID@version")
+            command.add_argument("--args", default="{}")
     for action, help_text in {
         "fetch": "Export this instance's installed static books with the supplied exporter and update the catalog.",
         "fetch-nei": "Launch one isolated Windows Prism client and run a fresh native NEI export.",
@@ -83,7 +100,26 @@ def main(argv=None):
         env["MCB_PACKDATA_ROOT"] = str(args.catalog_root.resolve())
     try:
         with tempfile.TemporaryDirectory(prefix="mcb-packdata-") as temp:
-            if args.action == "check-inputs":
+            if args.action == "project-init":
+                from minecraft_codex_bridge.project_catalog import initialize
+                result = initialize(args.project, env)
+            elif args.action == "project-nei":
+                from minecraft_codex_bridge.nei_capture import refresh
+                result = refresh(args.project, args.instance, args.gtnh, args.pack_zip, export_id=args.export_id,
+                                 mode=args.mode, timeout=args.timeout)
+            elif args.action == "project-get":
+                from minecraft_codex_bridge.project_catalog import project_query, _identity
+                arguments = json.loads(args.args)
+                if not isinstance(arguments, dict) or arguments.keys() & {"projectId", "gtnh", "addon"}:
+                    raise ValueError("Use project-get flags to select the project, GTNH version and addon")
+                arguments.update(projectId=_identity(args.project.resolve()))
+                if args.gtnh:
+                    arguments["gtnh"] = args.gtnh
+                if args.addon:
+                    arguments["addon"] = args.addon
+                validate_tool_arguments("mcb_packdata", arguments)
+                result = project_query(args.project, arguments)
+            elif args.action == "check-inputs":
                 from minecraft_codex_bridge.packdata_inputs import check_install
                 result = check_install(args.instance, args.datasets, env)
             elif args.action == "cleanup-nei":
@@ -105,6 +141,8 @@ def main(argv=None):
                 arguments = json.loads(args.args)
                 if not isinstance(arguments, dict):
                     raise ValueError("--args must contain a JSON object")
+                if arguments.keys() & {"projectId", "gtnh", "addon"}:
+                    raise ValueError("Use project-get to read a project")
                 path = packdata.database(args.instance.resolve(strict=True), env)
                 if arguments.get("action") in ("update_status", "changes"):
                     result = updates.query_updates(path, arguments)

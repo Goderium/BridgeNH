@@ -1,6 +1,6 @@
 # 执行数据库
 
-`mcb_packdata` 读取当前对话所绑定 Prism 实例已发布的 SQLite 索引。客户端关闭后仍可查询。Windows 默认位置为 `%LOCALAPPDATA%/MinecraftCodexBridge/packdata`；自定义目录时，导入器和适配器使用相同的 `MCB_PACKDATA_ROOT`。
+`mcb_packdata` 离线检索项目库或当前对话绑定的 Prism 实例库。Windows 默认将本机注册信息和实例索引存入 `%LOCALAPPDATA%/MinecraftCodexBridge/packdata`。自定义目录时，导入器和适配器使用相同的 `MCB_PACKDATA_ROOT`。
 
 ## 选择数据来源
 
@@ -42,7 +42,7 @@ python scripts/update_packdata.py check-inputs --instance "<instance>" --dataset
 
 最后一条命令按需计算实例静态输入文件的哈希，与采集时的输入清单比较，记录新增、删除及修改。缺少采集清单的旧导出显示为未经核实。NEI 检查覆盖模组 JAR、脚本、指定的 GT 配置和 Prism 组件信息。服务端覆盖项及动态配方需要实时核对。例如，已记录的输入相同时，AE2 外观板处理器在不同启动中仍可能返回不同数量的展示配方。调整产线计划前，应先比对涉及的处理器和具体配方。常规查询只读取上次检查结果。
 
-采集当前 NEI 需要已关闭的独立 Windows Prism 实例、目标整合包、支持 `javac --release 8` 的 JDK，以及含有 `alu.aiplayer.export.NeiExport` 的 Alu 游戏运行版 JAR。采集器的构建方法见[固定版本的上游导出说明](https://github.com/aruru-project/alu_gtnh_aiplayer/blob/2abfae1a423f407f36cd9f73c0ede81a01e9a706/docs/PACKDATA.md)。脚本启动指定实例，加载临时世界，采集已注册的配方处理器，并在退出后归档临时世界。每次采集使用新目录。若需先审核差异，再更新数据库，可运行以下命令。
+旧版 `fetch-nei` 采集方式需要已关闭的独立 Windows Prism 实例、目标整合包、支持 `javac --release 8` 的 JDK，以及含有 `alu.aiplayer.export.NeiExport` 的 Alu 游戏运行版 JAR。采集器的构建方法见[固定版本的上游导出说明](https://github.com/aruru-project/alu_gtnh_aiplayer/blob/2abfae1a423f407f36cd9f73c0ede81a01e9a706/docs/PACKDATA.md)。脚本启动指定实例，加载临时世界，采集已注册的配方处理器，并在退出后归档临时世界。每次采集使用新目录。若需先审核差异，再更新数据库，可运行以下命令。
 
 ```text
 python scripts/update_packdata.py fetch-nei --instance "<instance>" --provider-jar "<alu-exporter.jar>" --out "<workspace>/nei-new" --no-publish
@@ -61,3 +61,27 @@ python scripts/update_packdata.py update --instance "<instance>" --nei "<workspa
 python -m minecraft_codex_bridge.recex_packdata --instance "<instance>" --source "<export>/recipes.json" --mode compare
 python -m minecraft_codex_bridge.recex_packdata --instance "<instance>" --source "<export>/recipes.json" --mode update
 ```
+
+## 项目 NEI 数据库
+
+在游戏目录外选择项目目录。使用适配器的 Python 环境，从源码或安装包解压目录运行以下命令。每台计算机首次使用时注册项目。采集前进入目标客户端的世界，等待 NEI 加载完成。
+
+```text
+python scripts/update_packdata.py project-init --project "<project>"
+python scripts/update_packdata.py project-nei --project "<project>" --gtnh 2.9.2 --pack-zip "<official-prism.zip>" --instance "<instance>"
+python scripts/update_packdata.py project-get --project "<project>" --gtnh 2.9.2
+```
+
+`project-init` 返回 `database/bridgenh.json` 中的项目编号。在紧凑模式下通过 `mcb_call` 指定该编号。项目离线检索无需绑定游戏客户端。物品名称精确匹配项优先显示，同名物品按注册名和元数据区分。读取长配方和审计记录时，在外层调用指定 `detail="full"`。
+
+```json
+{"tool":"mcb_packdata","args":{"projectId":"0123456789abcdef0123456789abcdef","gtnh":"2.9.2","action":"search","kind":"item","query":"铁板","limit":3}}
+```
+
+原版库位于 `database/GTNH/<version>/base`。同一检索入口接受 `addon="ID@version"`，对应同级的 `addons/<ID>/<version>` 独立库。省略扩展模组时仅查询原版。唯一版本可省略 `gtnh`，存在多个版本时先查 `status` 选择版本。指定的库缺失时不会回退到其他版本或已绑定实例。
+
+`project-nei` 仅发布原版库。提供对应版本的 Prism 正式 ZIP。导入器比对模组和脚本哈希，允许 BridgeNH、与 IC2 内嵌库一致的依赖，以及缺少 CraftPresence、defaultserverlist 和 darkerer。采集记录包含原包哈希、客户端模组版本、语言及静态输入哈希。请使用原包配置，服务端覆盖项和运行时变更需另行核实。
+
+命令启动采集时输出 `exportId`。默认后台模式分多个客户端刻执行。专用采集客户端可用 `--mode dedicated` 增加每刻预算。采集期间保持世界、策略及语言不变。若调用端停止等待，使用 `mcb_nei_export` 的 `action="status"` 和同一编号查询状态，使用 `cancel` 取消当前任务。完成后在原命令中附加 `--export-id <id>` 即可直接导入。单独启动的采集仅在导入时核实输入。
+
+按需选取处理器时，调用 `mcb_nei_export`，指定 `action="start"`、新生成的 32 位小写十六进制 `exportId`、`expectedSessionId` 和最多 64 个精确的 `handlers` 键。客户端写入 `config/codexbridge/tmp/nei/<exportId>`。只有全量采集可替换项目库。每次发布均保存 SQLite 索引、变更摘要、NEI 原始记录与分类副本。校验通过后，查询通过 `current.json` 读取新版本。
