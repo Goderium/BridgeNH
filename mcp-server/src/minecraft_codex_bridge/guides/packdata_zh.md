@@ -80,8 +80,34 @@ python scripts/update_packdata.py project-get --project "<project>" --gtnh 2.9.2
 
 原版库位于 `database/GTNH/<version>/base`。同一检索入口接受 `addon="ID@version"`，对应同级的 `addons/<ID>/<version>` 独立库。省略扩展模组时仅查询原版。唯一版本可省略 `gtnh`，存在多个版本时先查 `status` 选择版本。指定的库缺失时不会回退到其他版本或已绑定实例。
 
-`project-nei` 仅发布原版库。提供对应版本的 Prism 正式 ZIP。导入器比对模组和脚本哈希，允许 BridgeNH、与 IC2 内嵌库一致的依赖，以及缺少 CraftPresence、defaultserverlist 和 darkerer。采集记录包含原包哈希、客户端模组版本、语言及静态输入哈希。请使用原包配置，服务端覆盖项和运行时变更需另行核实。
+`project-nei` 默认发布原版库。提供对应版本的 Prism 正式 ZIP。导入器比对模组和脚本哈希，允许 BridgeNH、与 IC2 内嵌库一致的依赖，以及缺少 CraftPresence、defaultserverlist 和 darkerer。采集记录包含原包哈希、客户端模组版本、语言及静态输入哈希。请使用原包配置，服务端覆盖项和运行时变更需另行核实。
 
 命令启动采集时输出 `exportId`。默认后台模式分多个客户端刻执行。专用采集客户端可用 `--mode dedicated` 增加每刻预算。采集期间保持世界、策略及语言不变。若调用端停止等待，使用 `mcb_nei_export` 的 `action="status"` 和同一编号查询状态，使用 `cancel` 取消当前任务。完成后在原命令中附加 `--export-id <id>` 即可直接导入。单独启动的采集仅在导入时核实输入。
 
 按需选取处理器时，调用 `mcb_nei_export`，指定 `action="start"`、新生成的 32 位小写十六进制 `exportId`、`expectedSessionId` 和最多 64 个精确的 `handlers` 键。客户端写入 `config/codexbridge/tmp/nei/<exportId>`。只有全量采集可替换项目库。每次发布均保存 SQLite 索引、变更摘要、NEI 原始记录与分类副本。校验通过后，查询通过 `current.json` 读取新版本。
+
+## 单扩展模组归属
+
+使用独立采集客户端，保留原包、BridgeNH 和一个额外模组 JAR。若需记录 GT 注册来源，在启动前将 `config/GregTech/Client.cfg` 中的两项设置为 `B:NEIRecipeOwner=true` 和 `B:NEIRecipeOwnerStackTrace=true`。这两项在配方注册时生效，会增加内存占用和导出体积。缺失的调用栈保留为未知。
+
+```text
+python scripts/update_packdata.py project-nei --project "<project>" --instance "<instance>" --pack-zip "<official-prism.zip>" --gtnh 2.9.2 --addon TST@0.8.6 --mode dedicated
+```
+
+扩展选择器接受 Forge ID 或其中的大写字母缩写，后接版本号。导入器核对 `mcmod.info` 的唯一模组条目、已安装 JAR 和实际加载的模组清单。检索时沿用建库时的写法。扩展库包含装入该模组后可见的整包记录。一次采集即可建库，已有兼容原版库时会同时进行离线比对。指定 `--no-base` 可跳过比对。
+
+```json
+{"tool":"mcb_packdata","args":{"projectId":"0123456789abcdef0123456789abcdef","gtnh":"2.9.2","addon":"TST@0.8.6","action":"search","kind":"recipe","origin":"addon","limit":3}}
+```
+
+检索物品、处理器和配方时，`origin` 与 `delta` 可单独或组合使用。用 `get` 查看证据，用完整模式的 `status` 查看统计和原版快照编号。快照中的 `attribution.jsonl` 列出有归属线索或需要核查的差异记录，略过缺少归属线索且仅显示名变化的物品。配方原始行号从 1 开始。
+
+| 字段 | 含义 |
+| --- | --- |
+| `origin=addon` | 物品注册命名空间、处理器实现类或 GT 注册栈中的类指向该模组。排除其他已安装模组包中同名的类。栈帧证明参与注册，也可能来自回调或配方复制。 |
+| `origin=display` | GT 显示归属或处理器标注了该模组，未匹配到对应的注册栈帧或处理器实现类。 |
+| `origin=related` | 机器、处理器、物品或模组语言文件中唯一匹配的名称键提供了关联线索，无法单独据此确定注册方。 |
+| `origin=unknown` | 未发现扩展来源证据。通用处理器和共用注册名可能缺少实际贡献方信息。 |
+| `delta` | `added` 为未匹配的记录，`changed` 为同一 ID 内容变化的物品或处理器，`renamed` 为仅显示名变化的物品，`matched` 为与原版匹配，`ambiguous` 为重复记录增加且无法区分具体副本，`unchecked` 为未比对。 |
+
+配方比较保留重复次数，忽略归属诊断、熔炉轮换示例和已有流体注册键对应的显示名，保留流体用量和互选项。自动生成的替代项或展示变化也会产生差异。认定注册方前请核对原始记录及注册证据。

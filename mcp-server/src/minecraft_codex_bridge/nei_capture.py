@@ -16,7 +16,7 @@ import time
 from uuid import uuid4
 import zipfile
 
-from . import packdata, packdata_inputs, packdata_updates
+from . import addon_origin, packdata, packdata_inputs, packdata_updates
 from .bridge import BridgeClient, Configuration
 from .project_catalog import ID, _identity, _inside, current, profile
 
@@ -29,7 +29,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify_pack(instance, proof, archive, version):
+def verify_pack(instance, proof, archive, version, addon=None):
     """The reference archive is supplied by the operator. Do not infer a baseline from a mod blacklist."""
     inputs = proof["datasets"]["nei"]["files"]
     actual = {k.removeprefix(".minecraft/"): v for k, v in inputs.items()
@@ -64,12 +64,20 @@ def verify_pack(instance, proof, archive, version):
     if dependency and actual.get(embedded) == dependency:
         actual.pop(embedded)
     bridge = [name for name in actual if re.fullmatch(r"mods/BridgeNH[^/]*\.jar", name)]
-    if len(bridge) != 1 or len(actual) != 1:
-        raise ValueError("Base capture requires the pack plus one BridgeNH JAR. Unmatched: " +
-                         ", ".join(sorted(actual)[:8]))
+    if len(bridge) != 1:
+        raise ValueError("Expected one additional BridgeNH JAR")
+    extras = {name: sha for name, sha in actual.items() if name not in bridge}
+    selected = {}
+    if addon:
+        if len(extras) != 1 or not re.fullmatch(r"mods/[^/]+\.jar", next(iter(extras)), re.I):
+            raise ValueError("Select exactly one additional addon JAR with the original pack and BridgeNH")
+        name, sha = next(iter(extras.items()))
+        selected["addon"] = addon_origin.identify(instance / ".minecraft" / name, addon, sha)
+    elif extras:
+        raise ValueError("Unmatched files in base capture: " + ", ".join(sorted(extras)[:8]))
     with zipfile.ZipFile(instance / ".minecraft" / bridge[0]) as jar:
         jar.getinfo("com/Goderium/BridgeNH/client/packdata/NeiExport.class")
-    return {"pack": version, "archiveSha256": digest(archive), "verified": verified,
+    return {**selected, "pack": version, "archiveSha256": digest(archive), "verified": verified,
             "omittedClientMods": sorted(missing), "jarSha256": actual[bridge[0]]}
 
 
@@ -99,7 +107,7 @@ async def acquire(instance, capture, mode, timeout):
         await client.aclose()
 
 
-def copy_completed(source, destination, capture):
+def copy_completed(source, destination, capture, addon=None):
     if (source / "export.failed").exists() or (source / "export.ok").read_text(encoding="utf-8") != capture:
         raise ValueError("NEI export is incomplete or belongs to another job")
     destination.mkdir()
@@ -110,7 +118,10 @@ def copy_completed(source, destination, capture):
     if (info.get("exporter") != "BridgeNH/nei-v1" or info.get("partial") is not False or info.get("selection") != []
             or not all(type(info.get(k)) is int and info[k] > 0 for k in ("recipes", "items", "pages"))):
         raise ValueError("Expected a full, completed BridgeNH NEI export")
-    if any("twistspacetechnology" in key.casefold() for key in info["mods"]):
+    if addon and info["mods"].get(addon["modId"]) != addon["version"]:
+        raise ValueError("The selected addon version was not active during NEI capture")
+    if (not addon or addon["modId"].casefold() != "twistspacetechnology") and any(
+            "twistspacetechnology" == key.casefold() for key in info["mods"]):
         raise ValueError("An addon collection cannot replace the base catalog")
     handlers = packdata._read(destination / "handlers.json")
     if (len(handlers) != info["pages"] or len({h["key"] for h in handlers}) != len(handlers)
@@ -212,18 +223,27 @@ def _publish(directory, identity, previous, stage, capture, manifest):
             for name, expected in manifest["sha256"].items():
                 if digest(copy / name) != expected:
                     raise ValueError("Project copy failed integrity verification")
-            copy.rename(dest)
+            # Windows scanners can briefly hold files just after the integrity pass.
+            for delay in (0.04, 0.1, 0.25, 0.5, None):
+                try:
+                    copy.rename(dest)
+                    break
+                except PermissionError as exc:
+                    if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33) or dest.exists():
+                        raise
+                    time.sleep(delay)
         packdata_inputs._write_json(directory / "current.json", manifest)
     finally:
         lock.rmdir()
 
 
-def refresh(project, instance, version, archive, *, export_id=None, mode="background", timeout=7200):
+def refresh(project, instance, version, archive, *, export_id=None, mode="background", timeout=7200,
+            addon=None, compare=True):
     root = Path(project).resolve(strict=True)
     instance = Path(instance).resolve(strict=True)
     key = _identity(root)
-    identity = {"projectId": key, "gtnh": version, "addon": None}
-    directory = profile(root, version)
+    identity = {"projectId": key, "gtnh": version, "addon": addon}
+    directory = profile(root, version, addon)
     if directory.is_relative_to(instance):
         raise ValueError("Keep the project outside the game instance")
     previous = current(directory, identity)
@@ -234,7 +254,11 @@ def refresh(project, instance, version, archive, *, export_id=None, mode="backgr
         return {"profile": identity, "snapshotId": capture, "alreadyPublished": True}
     source = _inside(instance, ".minecraft", "config", "codexbridge", "tmp", "nei", capture)
     inputs = packdata_inputs.capture_inputs(instance, ["nei"])
-    proof = verify_pack(instance, inputs, archive, version)
+    proof = verify_pack(instance, inputs, archive, version, addon)
+    if addon and previous:
+        old = packdata._read(previous.parent / "manifest.json")
+        if old["proof"]["addon"]["modId"] != proof["addon"]["modId"]:
+            raise ValueError("This profile already refers to a different Forge addon ID")
     pending = _inside(directory, "pending", capture + ".json")
     if export_id is None:
         packdata_inputs._write_json(pending, {"inputs": inputs, "proof": proof})
@@ -250,7 +274,11 @@ def refresh(project, instance, version, archive, *, export_id=None, mode="backgr
     with tempfile.TemporaryDirectory(prefix="bridgenh-project-") as temp:
         stage = Path(temp)
         raw = stage / "nei"
-        info = copy_completed(source, raw, capture)
+        info = copy_completed(source, raw, capture, proof.get("addon"))
+        if addon:
+            classes, excluded = addon_origin.unique_classes(instance, inputs, proof["addon"])
+            jar = instance / ".minecraft" / "mods" / proof["addon"]["file"]
+            labels = addon_origin.localized_names(jar, info.get("lang", ""))
         mods = info["mods"]
         proof.update(source="BridgeNH", exporter=info["exporter"], exportId=capture,
                      version=mods["codexbridge"], nei=mods["NotEnoughItems"], gregtech=mods["gregtech"])
@@ -261,7 +289,11 @@ def refresh(project, instance, version, archive, *, export_id=None, mode="backgr
         if previous:
             shutil.copyfile(previous, dbfile)
         report = packdata_updates.maintain(instance, {"nei": raw}, preserve_coverage=True, catalog_path=dbfile)
+        attribution = {}
         with closing(sqlite3.connect(dbfile)) as db:
+            if addon:
+                with db:
+                    attribution = addon_origin.build(db, root, stage, identity, proof, info, classes, excluded, labels, compare)
             db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             if db.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",) or (
                     db.execute("PRAGMA quick_check").fetchall() != [("ok",)]):
@@ -278,4 +310,5 @@ def refresh(project, instance, version, archive, *, export_id=None, mode="backgr
         return {"profile": identity, "snapshotId": capture, "updateId": report["updateId"],
                 "path": str(directory / "revisions" / capture), "counts": {k: info[k] for k in ("items", "recipes", "pages")},
                 "categories": {name: data["rows"] for name, data in index["categories"].items()},
-                "proof": proof, "changes": report["datasets"]["nei"].get("changes", {})}
+                "proof": proof, "changes": report["datasets"]["nei"].get("changes", {}),
+                **({"attribution": attribution} if addon else {})}

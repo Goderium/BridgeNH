@@ -314,6 +314,10 @@ def query(path, args):
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         sources = _status(db)
+        has_origin = bool(args.get("addon") and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='addon_info'").fetchone())
+        if ("origin" in args or "delta" in args) and (not has_origin or args.get("kind") not in ("handler", "item", "recipe")):
+            raise BridgeError("PACKDATA_ORIGIN_MISSING", "Select a published addon profile and an NEI item, handler or recipe.")
         if action == "status":
             from .packdata_inputs import last_checks
             status = {**base, "available": bool(sources), "datasets": sources, "inputChecks": last_checks(path, sources)}
@@ -336,6 +340,8 @@ def query(path, args):
                             status["updatesSinceKnown"] = {
                                 "knownUpdateFound": True, "updates": [_publication_notice(row) for row in rows[:5]],
                                 "hasMore": len(rows) > 5, "historyAction": "update_status"}
+            if has_origin:
+                status["attribution"] = json.loads(db.execute("SELECT report FROM addon_info WHERE id=1").fetchone()[0])
             return status
         if action in {"changes", "update_status"}:
             from .packdata_updates import query_updates
@@ -350,18 +356,36 @@ def query(path, args):
         if "expectedRevision" in args and args["expectedRevision"] != revision:
             raise BridgeError("PACKDATA_CHANGED", "The selected dataset was replaced. Restart this lookup from its first page.")
         base.update(kind=kind, indexedAt=sources[dataset]["indexedAt"], revision=revision)
+        attributed = has_origin and kind in ("handler", "item", "recipe")
         offset = args.get("offset", 0)
         if action == "get":
             row = db.execute("SELECT payload FROM entries WHERE kind=? AND ref=?", (kind, args["id"])).fetchone()
             if row is None:
                 raise BridgeError("PACKDATA_NOT_FOUND", "Unknown record in the selected instance's catalog.")
             payload = row[0]
+            if attributed:
+                evidence = db.execute("""SELECT origin,delta,evidence FROM addon_origin a
+                    JOIN entries e ON e.id=a.entry WHERE e.kind=? AND e.ref=?""", (kind, args["id"])).fetchone()
+                base.update(origin=evidence["origin"], delta=evidence["delta"], evidence=json.loads(evidence["evidence"]))
             if not offset and len(payload) <= PAGE_CHARS:
                 return {**base, "record": json.loads(payload)}
+            if attributed and kind == "recipe" and not offset:
+                # Long registration traces should not force callers to reconstruct a small formula.
+                formula = json.loads(payload)
+                formula.pop("recipeOwner", None)
+                if len(_json(formula).encode()) <= 1024:
+                    base["formula"] = formula
             end = min(len(payload), offset + PAGE_CHARS)
             return {**base, "id": args["id"], "jsonFragment": payload[offset:end], "offset": offset,
                     "nextOffset": end if end < len(payload) else None, "totalCharacters": len(payload)}
         cond, params = ["e.kind=?"], [kind]
+        select = "SELECT e.ref,e.title,e.lang FROM entries e"
+        if attributed:
+            select = "SELECT e.ref,e.title,e.lang,a.origin,a.delta FROM entries e JOIN addon_origin a ON a.entry=e.id"
+            for key in ("origin", "delta"):
+                if key in args:
+                    cond.append("a." + key + "=?")
+                    params.append(args[key])
         if handler := args.get("handler"):
             if sources[dataset].get("itemLinksVersion") != ITEM_LINKS_VERSION[dataset]:
                 raise BridgeError("PACKDATA_REINDEX_REQUIRED", "Update the NEI dataset to index its exact handler links.")
@@ -402,12 +426,14 @@ def query(path, args):
             # Avoid paging through compounds to find the requested localized item.
             order = "(e.title = ? COLLATE NOCASE) DESC, e.id"
             params.append(q)
-        rows = db.execute("SELECT ref,title,lang FROM entries e WHERE " + " AND ".join(cond)
+        rows = db.execute(select + " WHERE " + " AND ".join(cond)
                           + " ORDER BY " + order + " LIMIT ? OFFSET ?", (*params,limit+1,offset)).fetchall()
         results = []
         size = 0
         for r in rows[:limit]:
             entry = {"id": r["ref"], "title": r["title"], "language": r["lang"]}
+            if attributed:
+                entry.update(origin=r["origin"], delta=r["delta"])
             size += len(_json(entry).encode())
             if size > 24000:
                 break

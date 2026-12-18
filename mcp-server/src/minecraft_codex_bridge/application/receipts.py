@@ -83,7 +83,15 @@ def project(name, data, refs):
     if name == "mcb_packdata" and ("profile" in data or "projectId" in data):
         if size(data) <= 870:
             return data
-        summary = pick(data, "available profile projectId snapshotId revision latestUpdateId refreshRecommended")
+        summary = pick(data, "available profile projectId snapshotId revision latestUpdateId refreshRecommended origin delta")
+        if "evidence" in data:
+            summary["evidence"] = pick(data["evidence"], "basis frame traceIndex displayOwners class resource")
+            if size(summary) > 710:
+                summary["evidence"] = pick(data["evidence"], "basis traceIndex")
+        if "attribution" in data:
+            summary["comparison"] = data["attribution"]["comparison"]
+            summary["addonRows"] = {k: sum(v["breakdown"].get("addon", {}).values())
+                                    for k, v in data["attribution"]["counts"].items()}
         if "results" in data:
             summary["results"] = []
             for item in data["results"]:
@@ -103,6 +111,11 @@ def project(name, data, refs):
             summary["datasets"] = {key: pick(row, "counts revision") for key, row in data["datasets"].items()}
         else:
             summary["detailsRequired"] = True
+            if "origin" in data and data.get("kind") == "recipe":
+                formula = dict(data.get("formula") or data.get("record") or {})
+                formula.pop("recipeOwner", None)
+                if formula and size({**summary, "formula": formula}) <= 850:
+                    summary["formula"] = formula
         if size(summary) > 850:
             return {**pick(data, "profile snapshotId"), "detailsRequired": True}
         return summary

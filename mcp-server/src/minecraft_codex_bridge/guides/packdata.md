@@ -80,8 +80,34 @@ python scripts/update_packdata.py project-get --project "<project>" --gtnh 2.9.2
 
 The base profile resides under `database/GTNH/<version>/base`. The same lookup accepts `addon="ID@version"` for an independent profile in `addons/<ID>/<version>`. Omitting the addon selects only the base. Omit `gtnh` when exactly one version matches. Otherwise read `status` to select a version. A missing profile never falls back to another version or the bound instance.
 
-`project-nei` publishes base profiles only. Supply the original Prism ZIP for the selected version. The importer compares mod and script hashes, permits BridgeNH, the matching IC2 library and omission of CraftPresence, defaultserverlist and darkerer. It records the archive hash, client mod versions, language and static input hashes. Use a clean pack configuration. The comparison cannot certify server overrides or runtime changes.
+By default `project-nei` publishes a base profile. Supply the original Prism ZIP for the selected version. The importer compares mod and script hashes, permits BridgeNH, the matching IC2 library and omission of CraftPresence, defaultserverlist and darkerer. It records the archive hash, client mod versions, language and static input hashes. Use a clean pack configuration. The comparison cannot certify server overrides or runtime changes.
 
 The command prints an `exportId`. The default background mode spreads work over client ticks. Use `--mode dedicated` for a larger tick budget on a collection client. Keep the world, policy and language unchanged. If the caller stops waiting, query `mcb_nei_export` with `action="status"` and the same ID. Use `cancel` to stop the current job. After completion, add `--export-id <id>` to the original command to import without another scan. A capture started separately has only an import-time input check.
 
 For a selective export use `mcb_nei_export` with `action="start"`, a fresh 32-character lowercase hexadecimal `exportId`, `expectedSessionId` and up to 64 exact `handlers` keys. The client writes to `config/codexbridge/tmp/nei/<exportId>`. Only complete, unfiltered captures can replace a project catalog. Each revision contains the SQLite index, change summary and original NEI records with categorized copies. Queries follow `current.json` after verification.
+
+## Single-addon attribution
+
+Use a separate collection client with the base pack, BridgeNH and one additional mod JAR. Before launching, enable `B:NEIRecipeOwner=true` and `B:NEIRecipeOwnerStackTrace=true` in `config/GregTech/Client.cfg` to retain GT registration evidence. The settings affect newly registered recipes and increase memory and export size. A missing trace stays unknown.
+
+```text
+python scripts/update_packdata.py project-nei --project "<project>" --instance "<instance>" --pack-zip "<official-prism.zip>" --gtnh 2.9.2 --addon TST@0.8.6 --mode dedicated
+```
+
+The addon selector accepts the exact Forge ID or its uppercase initials, followed by the version. The importer checks the single mod entry in `mcmod.info`, the installed JAR and the active mod list. Keep the selected spelling for lookup. A complete addon snapshot includes the pack records visible alongside the addon. One scan suffices. If a compatible base snapshot already exists, the importer also compares it offline. Use `--no-base` to omit comparison.
+
+```json
+{"tool":"mcb_packdata","args":{"projectId":"0123456789abcdef0123456789abcdef","gtnh":"2.9.2","addon":"TST@0.8.6","action":"search","kind":"recipe","origin":"addon","limit":3}}
+```
+
+Use `origin` and `delta` separately or together when searching items, handlers and recipes. Read `get` for evidence and `status` with full detail for counts and the base revision. The snapshot’s `attribution.jsonl` lists evidence and differences for review, omitting items with only a name change and no addon evidence. Recipe line numbers are one-based.
+
+| Field | Interpretation |
+| --- | --- |
+| `origin=addon` | Item namespace, handler implementation, or an addon class in the GT registration stack. Classes shared with another installed mod archive are excluded. A stack frame proves participation and may belong to a callback or a copied recipe. |
+| `origin=display` | GT or the handler names the addon without a matching registration frame or handler class. |
+| `origin=related` | An item, machine, handler or unique name key in the addon language file links to the addon. This alone cannot identify the registering mod. |
+| `origin=unknown` | No addon evidence was found. Generic handlers and shared registry IDs often omit the contributor. |
+| `delta` | `added` for an unmatched row, `changed` for a changed item or handler with the same ID, `renamed` for an item with only a display name change, `matched` for a base match, `ambiguous` for indistinguishable surplus copies and `unchecked` without comparison. |
+
+Recipe comparison preserves multiplicity and ignores ownership diagnostics, rotating furnace illustrations and display labels on keyed fluids. Fluid amounts and alternatives remain significant. Differences can reflect generated alternatives or display changes. Check the original row and its registration evidence before assigning authorship.

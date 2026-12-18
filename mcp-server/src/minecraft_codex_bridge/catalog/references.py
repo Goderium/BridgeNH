@@ -12,7 +12,7 @@ ADDON = {"type": "string", "pattern": "^[A-Za-z0-9_-]+@[A-Za-z0-9_+.-]+$", "maxL
 PROJECT = {"projectId": PROJECT_ID, "gtnh": GTNH, "addon": ADDON}
 PACK_LOOKUP = ToolSpec("mcb_packdata", None,
     "Read offline by registered projectId, gtnh and optional addon (ID@version), or by bound instance. status reports indexed datasets and their last recorded input checks. related finds exact structured item "
-    "references across recipes, quests, guides, structures and an independent RecEx registry snapshot. search returns IDs for get. "
+    "references across recipes, quests, guides, structures and an independent RecEx registry snapshot. search returns IDs for get. Filter addon evidence by origin and differences by delta. "
     "update_status and changes report refresh history. Use live NEI to verify changed handlers or runtime behaviour. See mcb_help(topic=packdata).",
     {"oneOf": [
         obj({**PROJECT, "action": {"const": "status"}, "knownUpdateId": {"type":"string","minLength":1,"maxLength":128}}),
@@ -26,9 +26,11 @@ PACK_LOOKUP = ToolSpec("mcb_packdata", None,
              "offset":integer(0,10000000),"limit":integer(1,12)}, ["action","resource"])
         | {"dependentRequired":{"offset":["kind"]}},
         obj({**PROJECT, "action": {"const": "search"}, "kind": {"enum": PACK_KINDS}, "query":PACK_TERM, "handler":PACK_TERM,
+             "origin": {"enum":["addon","related","display","unknown"]},
+             "delta": {"enum":["added","changed","renamed","matched","ambiguous","unchecked"]},
              "language":{"type":"string","maxLength":24}, "resource":PACK_TERM, "direction":{"enum":["input","output","other"]},
              "metadata":integer(0,65535), "expectedRevision":PACK_REVISION, **PACK_PAGE}, ["action","kind"])
-        | {"dependentRequired":{"direction":["resource"],"metadata":["resource"]},
+        | {"dependentRequired":{"direction":["resource"],"metadata":["resource"],"origin":["projectId","addon"],"delta":["projectId","addon"]},
            "allOf":[{"if":{"required":["resource"]},"then":{"properties":{"kind":{"enum":["recipe","registry_recipe"]}}}},
                     {"if":{"required":["handler"]},"then":{"properties":{"kind":{"const":"recipe"}}}}]},
         obj({**PROJECT, "action":{"const":"get"}, "kind":{"enum":PACK_KINDS}, "id":{"type":"string","minLength":1,"maxLength":512},
