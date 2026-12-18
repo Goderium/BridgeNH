@@ -80,7 +80,8 @@ def partial_card(value):
 def project(name, data, refs):
     if not isinstance(data, dict):
         return data
-    if name == "mcb_packdata" and ("profile" in data or "projectId" in data):
+    if name == "mcb_packdata" and ("profile" in data or "projectId" in data or
+                                  data.get("kind") == "recipe" or "recipe" in data.get("links", {})):
         if size(data) <= 870:
             return data
         summary = pick(data, "available profile projectId snapshotId revision latestUpdateId refreshRecommended origin delta")
@@ -101,21 +102,43 @@ def project(name, data, refs):
             summary["nextOffset"] = data.get("nextOffset")
             if len(summary["results"]) < len(data["results"]):
                 if summary["results"]:
-                    summary["nextOffset"] = data["offset"] + len(summary["results"])
+                    summary["nextOffset"] = data.get("offset", 0) + len(summary["results"])
                 else:
                     summary.pop("nextOffset", None)
                     summary["detailsRequired"] = True
+        elif "recipe" in data.get("links", {}) and data["links"]["recipe"].get("records"):
+            page = data["links"]["recipe"]
+            links = {**pick(page, "revision nextOffset"), "records": []}
+            summary.update(links={"recipe": links}, detailsRequired=True)
+            for item in page["records"]:
+                if size(summary) + size(item) > 800:
+                    if links["records"]:
+                        links["nextOffset"] = data.get("offset", 0) + len(links["records"])
+                    else:
+                        links.pop("nextOffset", None)
+                    break
+                links["records"].append(item)
         elif "datasets" in data:
             if "lastUpdate" in data:
                 summary["lastUpdate"] = pick(data["lastUpdate"], "id changedSinceKnown")
             summary["datasets"] = {key: pick(row, "counts revision") for key, row in data["datasets"].items()}
         else:
             summary["detailsRequired"] = True
-            if "origin" in data and data.get("kind") == "recipe":
+            if data.get("kind") == "recipe":
                 formula = dict(data.get("formula") or data.get("record") or {})
                 formula.pop("recipeOwner", None)
                 if formula and size({**summary, "formula": formula}) <= 850:
                     summary["formula"] = formula
+                for entry in data.get("upstream", []):
+                    choices = [entry]
+                    if "formula" in entry:
+                        choices.append(pick(entry, "id formula"))
+                    choices.extend((pick(entry, "resource metadata id family"), pick(entry, "id")))
+                    for candidate in choices:
+                        batch = [*summary.get("upstream", []), candidate]
+                        if size({**summary, "upstream": batch}) <= 850:
+                            summary["upstream"] = batch
+                            break
         if size(summary) > 850:
             return {**pick(data, "profile snapshotId"), "detailsRequired": True}
         return summary

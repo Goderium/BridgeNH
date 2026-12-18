@@ -25,6 +25,19 @@
 
 配方检索接受注册名、`fluid:<name>` 或 `ore:<key>`。按物品查询 NEI 输入时，也检索已知矿辞成员和导出的替代项。数量、概率、零数量催化物和处理器专用条件以原记录为准。RecEx 的 `registry_recipe` 保留独立导出器中的注册表记录、来源类别和机器名称；其收录范围可能与 NEI 不同。
 
+## 配方分组与追溯
+
+浏览配方时，匠魂部件、伪装板、外观变体、工具组合、回收和说明页等重复记录默认分组。矿石加工仅合并除输入矿石身份外条件一致的变体。熔炉与高炉的相同配方按设备配对，指定设备时分别列出。物品保留独立记录。
+
+- 分组提供 `groupId`、`family` 和成员数 `count`。将 `groupId` 传入同一库的配方搜索以展开该组，或用 `expand=true` 查看全部匹配明细。翻页沿用原筛选条件和 `expectedRevision`。组号失效时重新搜索。
+- 按 `resource`、`origin`、`delta` 筛选或使用 `related` 时直接返回真实记录 ID。按产物查找时排除说明页和燃料示意产物。指定处理器可查看这些页面。
+- 读取配方时，`upstream` 最多列出三个直接输入的候选来源，并附可容纳的配方。长记录按 ID 读取。需要全部路线时，用原料的注册名、元数据或流体键配合 `direction="output"` 查询。物品标签、概率及机器条件需另行核对。
+
+```json
+{"action":"search","kind":"recipe","groupId":"0123456789abcdef0123456789abcdef","limit":3}
+{"action":"search","kind":"recipe","resource":"minecraft:fireworks","metadata":0,"direction":"output"}
+```
+
 ## 维护数据库
 
 在源码或安装包解压目录的根目录中，使用适配器的 Python 环境运行脚本。任务书与 GuideNH 使用固定版本的 [Alu 导出器](https://github.com/aruru-project/alu_gtnh_aiplayer/blob/2abfae1a423f407f36cd9f73c0ede81a01e9a706/tools/make-packdata.py)。比较或发布已有导出时，传入已完成的导出目录。更新仅替换选中的数据集。
@@ -85,6 +98,8 @@ python scripts/update_packdata.py project-get --project "<project>" --gtnh 2.9.2
 命令启动采集时输出 `exportId`。默认后台模式分多个客户端刻执行。专用采集客户端可用 `--mode dedicated` 增加每刻预算。采集期间保持世界、策略及语言不变。若调用端停止等待，使用 `mcb_nei_export` 的 `action="status"` 和同一编号查询状态，使用 `cancel` 取消当前任务。完成后在原命令中附加 `--export-id <id>` 即可直接导入。单独启动的采集仅在导入时核实输入。
 
 按需选取处理器时，调用 `mcb_nei_export`，指定 `action="start"`、新生成的 32 位小写十六进制 `exportId`、`expectedSessionId` 和最多 64 个精确的 `handlers` 键。客户端写入 `config/codexbridge/tmp/nei/<exportId>`。只有全量采集可替换项目库。每次发布均保存 SQLite 索引、变更摘要、NEI 原始记录与分类副本。校验通过后，查询通过 `current.json` 读取新版本。
+
+新采集自动建立分组索引。已有项目可离线运行 `python scripts/update_packdata.py project-fold --project "<project>" --gtnh 2.9.2`，扩展库另加 `--addon TST@0.8.6`。首次转换保留旧快照与原始导出，切换到新索引。用 `status` 完整回执中的 `datasets.nei.neiFolding` 查看分组数、成员数与默认显示项数。
 
 ## 单扩展模组归属
 

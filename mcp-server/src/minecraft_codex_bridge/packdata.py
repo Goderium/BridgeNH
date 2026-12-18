@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import time
 
+from . import nei_folding
 from .bridge import BridgeError
 from .packdata_links import OPTIONAL, book_edges, edges, link, optional_entries, related
 
@@ -237,6 +238,7 @@ def import_dataset(db, directory, dataset, metadata, *, instance=None):
         stamp["inputSignature"] = signature_summary(proof)
     if dataset == "nei":
         stamp["handlerReadMethods"] = coverage
+        stamp["neiFolding"] = nei_folding.build(db, stamp["revision"])
     db.execute("INSERT OR REPLACE INTO sources VALUES(?,?)", (dataset, _json(stamp)))
     return stamp
 
@@ -347,7 +349,10 @@ def query(path, args):
             from .packdata_updates import query_updates
             return query_updates(path, args)
         if action == "related":
-            return related(db, sources, args)
+            links = related(db, sources, args)
+            if args.get("offset"):
+                links["offset"] = args["offset"]
+            return links
         kind = args["kind"]
         dataset = KINDS[kind]
         if dataset not in sources or not sources[dataset]["counts"].get(kind):
@@ -363,13 +368,19 @@ def query(path, args):
             if row is None:
                 raise BridgeError("PACKDATA_NOT_FOUND", "Unknown record in the selected instance's catalog.")
             payload = row[0]
+            if kind == "recipe":
+                payload = nei_folding.resolve(db, args["id"], payload)
+                if not offset and sources[dataset].get("neiFolding", {}).get("version") == nei_folding.VERSION:
+                    links = nei_folding.upstream(db, args["id"], json.loads(payload))
+                    if links:
+                        base["upstream"] = links
             if attributed:
                 evidence = db.execute("""SELECT origin,delta,evidence FROM addon_origin a
                     JOIN entries e ON e.id=a.entry WHERE e.kind=? AND e.ref=?""", (kind, args["id"])).fetchone()
                 base.update(origin=evidence["origin"], delta=evidence["delta"], evidence=json.loads(evidence["evidence"]))
             if not offset and len(payload) <= PAGE_CHARS:
                 return {**base, "record": json.loads(payload)}
-            if attributed and kind == "recipe" and not offset:
+            if kind == "recipe" and not offset:
                 # Long registration traces should not force callers to reconstruct a small formula.
                 formula = json.loads(payload)
                 formula.pop("recipeOwner", None)
@@ -379,9 +390,16 @@ def query(path, args):
             return {**base, "id": args["id"], "jsonFragment": payload[offset:end], "offset": offset,
                     "nextOffset": end if end < len(payload) else None, "totalCharacters": len(payload)}
         cond, params = ["e.kind=?"], [kind]
-        select = "SELECT e.ref,e.title,e.lang FROM entries e"
+        browsing = kind == "recipe" and nei_folding.browse(db, args, sources[dataset], cond, params)
+        fields, tables = "e.ref,e.title,e.lang", "entries e"
+        if browsing:
+            fields += ",g.token,g.family,g.label,g.n"
+            tables += " LEFT JOIN nei_groups g ON g.first_id=e.id"
+            if args.get("query") and not args.get("handler"):
+                tables += " AND g.family<>'smelting'"
         if attributed:
-            select = "SELECT e.ref,e.title,e.lang,a.origin,a.delta FROM entries e JOIN addon_origin a ON a.entry=e.id"
+            fields += ",a.origin,a.delta"
+            tables += " JOIN addon_origin a ON a.entry=e.id"
             for key in ("origin", "delta"):
                 if key in args:
                     cond.append("a." + key + "=?")
@@ -397,12 +415,22 @@ def query(path, args):
                 cond.append("e.id IN (SELECT entry FROM recipe_handlers WHERE handler=?)")
             params.append(handler)
         if q := args.get("query"):
-            cond.append("instr(e.terms,?)>0")
-            params.append(q.casefold())
+            if kind == "recipe" and sources[dataset].get("neiFolding"):
+                nei_folding.term_filter(db, q, cond, params)
+            else:
+                cond.append("instr(e.terms,?)>0")
+                params.append(q.casefold())
         if lang := args.get("language"):
             cond.append("e.lang=? COLLATE NOCASE")
             params.append(lang)
         if resource := args.get("resource"):
+            if (kind == "recipe" and args.get("direction") == "output" and not args.get("handler")
+                    and not args.get("groupId") and sources[dataset].get("neiFolding")):
+                # Information pages and illustrative fuel outputs remain available via related or handler.
+                placeholders = ",".join("?" for _ in nei_folding.DISPLAY)
+                cond.append(f"NOT EXISTS (SELECT 1 FROM recipe_handlers r WHERE r.entry=e.id "
+                            f"AND r.handler IN ({placeholders}))")
+                params.extend(sorted(nei_folding.DISPLAY))
             clause = ["resource=?"]
             params.append(resource)
             if "direction" in args:
@@ -426,18 +454,24 @@ def query(path, args):
             # Avoid paging through compounds to find the requested localized item.
             order = "(e.title = ? COLLATE NOCASE) DESC, e.id"
             params.append(q)
+        select = f"SELECT {fields} FROM {tables}"
         rows = db.execute(select + " WHERE " + " AND ".join(cond)
                           + " ORDER BY " + order + " LIMIT ? OFFSET ?", (*params,limit+1,offset)).fetchall()
         results = []
         size = 0
         for r in rows[:limit]:
             entry = {"id": r["ref"], "title": r["title"], "language": r["lang"]}
-            if attributed:
+            if browsing and r["token"]:
+                entry = {"groupId": r["token"], "family": r["family"], "count": r["n"],
+                         "title": r["label"] or r["title"]}
+            elif attributed:
                 entry.update(origin=r["origin"], delta=r["delta"])
             size += len(_json(entry).encode())
             if size > 24000:
                 break
             results.append(entry)
+        if offset:
+            base["offset"] = offset
         return {**base, "results": results, "nextOffset": offset+len(results) if len(rows)>len(results) else None}
 
 

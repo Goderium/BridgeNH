@@ -25,6 +25,19 @@
 
 Recipe searches accept registry names, `fluid:<name>` or `ore:<key>`. NEI item input queries include known ore memberships and exported alternatives. Read quantities, probabilities, zero-count catalysts and handler-specific conditions in the original record. RecEx `registry_recipe` preserves the independent exporter’s registry row, source type and machine. Its coverage can differ from NEI.
 
+## Recipe groups and dependencies
+
+Browsing groups repetitive entries such as tool parts, facades, decorative variants, tool combinations, recycling and reference pages. Ore processing variants must agree on every condition except the input ore identity. Matching furnace and blast furnace rows pair across devices. Selecting a device lists its own recipes. Items retain separate records.
+
+- Groups expose `groupId`, `family` and member `count`. Search recipes in the same profile with `groupId` to open one group or with `expand=true` to list all matches. Keep the filters and `expectedRevision` when paging. Repeat the search after a group expires.
+- Filtering by `resource`, `origin` or `delta`, and looking up `related` records, returns actual IDs. Output searches exclude informational and illustrative fuel outputs. Select their handler to inspect those pages.
+- A recipe lookup can show `upstream` examples for up to three direct inputs, including short formulas when space permits. Read longer records by ID. For all routes, search the ingredient registry name and metadata or fluid key with `direction="output"`. Check item tags, chances and machine conditions separately.
+
+```json
+{"action":"search","kind":"recipe","groupId":"0123456789abcdef0123456789abcdef","limit":3}
+{"action":"search","kind":"recipe","resource":"minecraft:fireworks","metadata":0,"direction":"output"}
+```
+
 ## Maintain the database
 
 Run the scripts from the source or extracted installer root with the adapter's Python environment. For quest and GuideNH capture use the pinned [Alu exporter](https://github.com/aruru-project/alu_gtnh_aiplayer/blob/2abfae1a423f407f36cd9f73c0ede81a01e9a706/tools/make-packdata.py). To compare or publish existing exports, supply their completed directories. Only the selected datasets are replaced.
@@ -85,6 +98,8 @@ By default `project-nei` publishes a base profile. Supply the original Prism ZIP
 The command prints an `exportId`. The default background mode spreads work over client ticks. Use `--mode dedicated` for a larger tick budget on a collection client. Keep the world, policy and language unchanged. If the caller stops waiting, query `mcb_nei_export` with `action="status"` and the same ID. Use `cancel` to stop the current job. After completion, add `--export-id <id>` to the original command to import without another scan. A capture started separately has only an import-time input check.
 
 For a selective export use `mcb_nei_export` with `action="start"`, a fresh 32-character lowercase hexadecimal `exportId`, `expectedSessionId` and up to 64 exact `handlers` keys. The client writes to `config/codexbridge/tmp/nei/<exportId>`. Only complete, unfiltered captures can replace a project catalog. Each revision contains the SQLite index, change summary and original NEI records with categorized copies. Queries follow `current.json` after verification.
+
+New captures automatically index groups. For an existing project, run `python scripts/update_packdata.py project-fold --project "<project>" --gtnh 2.9.2` offline. Add `--addon TST@0.8.6` for the addon profile. The first conversion retains the previous snapshot and raw export and switches to the new index. Read `datasets.nei.neiFolding` in the full `status` response for group, member and visible entry counts.
 
 ## Single-addon attribution
 

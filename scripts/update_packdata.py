@@ -21,6 +21,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="action", required=True)
     for action, description in (("project-init", "Register one project directory for offline lookup."),
                                 ("project-nei", "Publish a verified base or single-addon NEI snapshot from a running BridgeNH client."),
+                                ("project-fold", "Index repeated NEI variants in an existing project offline."),
                                 ("project-get", "Query a project offline using mcb_packdata arguments.")):
         command = sub.add_parser(action, help=description)
         command.add_argument("--project", required=True, type=Path)
@@ -34,6 +35,9 @@ def main(argv=None):
             command.add_argument("--mode", choices=["background", "dedicated"], default="background")
             command.add_argument("--timeout", type=int, default=7200)
             command.add_argument("--export-id", help="Import an existing full BridgeNH capture without starting another")
+        if action == "project-fold":
+            command.add_argument("--gtnh", required=True)
+            command.add_argument("--addon", help="Exact addon ID@version")
         if action == "project-get":
             command.add_argument("--gtnh")
             command.add_argument("--addon", help="Exact addon ID@version")
@@ -109,6 +113,9 @@ def main(argv=None):
                 from minecraft_codex_bridge.nei_capture import refresh
                 result = refresh(args.project, args.instance, args.gtnh, args.pack_zip, export_id=args.export_id,
                                  mode=args.mode, timeout=args.timeout, addon=args.addon, compare=not args.no_base)
+            elif args.action == "project-fold":
+                from minecraft_codex_bridge.nei_capture import refold
+                result = refold(args.project, args.gtnh, args.addon)
             elif args.action == "project-get":
                 from minecraft_codex_bridge.project_catalog import project_query, _identity
                 arguments = json.loads(args.args)

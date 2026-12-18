@@ -19,6 +19,7 @@ import time
 
 from jsonschema import Draft202012Validator
 
+from . import nei_folding
 from .bridge import BridgeError
 from .catalog.planner import PRODUCTION_PLAN_SCHEMA
 from .packdata_inputs import last_checks
@@ -176,6 +177,8 @@ class Stock:
 class Routes:
     def __init__(self, db, args, reference):
         self.db = db
+        self.indexed = bool(db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='nei_members'").fetchone())
         catalog = {m["id"]: m for m in reference["maps"]}
         self.pins = {x["resource"]: x["recipeId"] for x in args.get("recipeChoices", [])}
         self.feedstocks = set(args.get("feedstocks", []))
@@ -240,18 +243,24 @@ class Routes:
             )
         elif self.pools:
             placeholders = ",".join("?" for _ in self.pools)
+            # Pre-grouping catalogs may lack handler links. JSON extraction is only valid there.
+            join = "JOIN recipe_handlers h ON h.entry=e.id " if self.indexed else ""
+            handler = "h.handler" if self.indexed else "json_extract(e.payload,'$.h')"
             rows = self.db.execute(
                 "SELECT e.ref,e.payload FROM ingredients i JOIN entries e ON e.id=i.entry "
+                f"{join}"
                 "WHERE i.resource=? AND i.meta=? AND i.direction='output' AND "
-                f"json_extract(e.payload,'$.h') IN ({placeholders}) ORDER BY e.id LIMIT 257",
+                f"{handler} IN ({placeholders}) ORDER BY e.id LIMIT 257",
                 (key, meta, *self.pools),
             )
         else:
             return []
         unique, choices, reasons = set(), [], []
+        cache = {}
         for index, (ref, raw) in enumerate(rows):
             if index == 256:
                 raise RouteLimit("recipe candidate read budget; pin a recipe for " + resource)
+            raw = nei_folding.resolve(self.db, ref, raw, cache)
             if raw in unique:
                 continue
             unique.add(raw)
@@ -304,7 +313,8 @@ class Routes:
         if (
             row.get("fake")
             or row.get("other")
-            or set(row) - {"in", "out", "fin", "fout", "h", "eut", "ticks", "special", "fake"}
+            # Exporter attribution is diagnostic only. Unknown processing conditions still reject the row.
+            or set(row) - {"in", "out", "fin", "fout", "h", "eut", "ticks", "special", "fake", "recipeOwner"}
         ):
             raise Unsupported("special_or_unmodelled_recipe")
         eut, duration = row.get("eut"), row.get("ticks")

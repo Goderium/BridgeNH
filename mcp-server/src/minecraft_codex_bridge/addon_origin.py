@@ -250,7 +250,10 @@ def build(db, root, stage, identity, proof, info, classes, excluded, labels, com
         trace_stats = Counter()
 
         def rows():
+            cache = {}
             for entry, ref, payload in db.execute("SELECT id,ref,payload FROM entries WHERE kind=? ORDER BY id", (kind,)):
+                if kind == "recipe":
+                    payload = packdata.nei_folding.resolve(db, ref, payload, cache)
                 row = json.loads(payload)
                 origin, evidence = classify(kind, row, mod_id, classes, hints, labels)
                 if evidence:

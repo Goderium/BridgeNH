@@ -16,7 +16,7 @@ import time
 from uuid import uuid4
 import zipfile
 
-from . import addon_origin, packdata, packdata_inputs, packdata_updates
+from . import addon_origin, nei_folding, packdata, packdata_inputs, packdata_updates
 from .bridge import BridgeClient, Configuration
 from .project_catalog import ID, _identity, _inside, current, profile
 
@@ -237,6 +237,58 @@ def _publish(directory, identity, previous, stage, capture, manifest):
         lock.rmdir()
 
 
+def refold(project, version, addon=None):
+    """Upgrade an immutable project index offline without recapturing or relabeling its recipes."""
+    root = Path(project).resolve(strict=True)
+    identity = {"projectId": _identity(root), "gtnh": version, "addon": addon}
+    directory = profile(root, version, addon)
+    previous = current(directory, identity)
+    if not previous:
+        raise ValueError("Publish the selected NEI profile before indexing it")
+    manifest = packdata._read(previous.parent / "manifest.json")
+    with closing(sqlite3.connect(packdata.readonly_uri(previous), uri=True)) as db:
+        old = packdata._status(db)["nei"].get("neiFolding", {})
+    if old.get("version") == nei_folding.VERSION:
+        return {"profile": identity, "snapshotId": previous.parent.name, "alreadyIndexed": True, "neiFolding": old}
+    if old:
+        raise ValueError("Unsupported grouping format. Import a complete NEI export to rebuild the index.")
+    with tempfile.TemporaryDirectory(prefix="bridgenh-index-") as temp:
+        stage = Path(temp)
+        for name, expected in manifest["sha256"].items():
+            source = _inside(previous.parent, name)
+            target = _inside(stage, name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            if digest(target) != expected:
+                raise ValueError("Source project failed integrity verification")
+        dbfile = stage / "catalog.sqlite3"
+        with closing(sqlite3.connect(dbfile)) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                stamp = json.loads(db.execute("SELECT info FROM sources WHERE dataset='nei'").fetchone()[0])
+                stamp["neiFolding"] = stats = nei_folding.build(db, stamp["revision"])
+                db.execute("UPDATE sources SET info=? WHERE dataset='nei'", (packdata._json(stamp),))
+            db.execute("VACUUM")
+            if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise ValueError("Invalid project database")
+            cache = {}
+            count = 0
+            for ref, payload in db.execute("SELECT ref,payload FROM entries WHERE kind='recipe' ORDER BY id"):
+                nei_folding.resolve(db, ref, payload, cache)
+                count += 1
+            if count != stamp["counts"]["recipe"]:
+                raise ValueError("Incomplete NEI recipe index")
+        revision = uuid4().hex
+        manifest.update(previous=previous.parent.name, revision=revision, indexChange="neiFolding")
+        manifest["sha256"]["catalog.sqlite3"] = digest(dbfile)
+        packdata_inputs._write_json(stage / "manifest.json", manifest)
+        _publish(directory, identity, previous, stage, revision, manifest)
+        return {"profile": identity, "snapshotId": revision, "previous": previous.parent.name,
+                "previousBytes": previous.stat().st_size, "indexBytes": dbfile.stat().st_size,
+                "neiFolding": stats, "counts": stamp["counts"]}
+
+
 def refresh(project, instance, version, archive, *, export_id=None, mode="background", timeout=7200,
             addon=None, compare=True):
     root = Path(project).resolve(strict=True)
@@ -250,8 +302,9 @@ def refresh(project, instance, version, archive, *, export_id=None, mode="backgr
     capture = export_id or uuid4().hex
     if not ID.fullmatch(capture) or timeout <= 0:
         raise ValueError("Invalid export ID or timeout")
-    if previous and previous.parent.name == capture:
-        return {"profile": identity, "snapshotId": capture, "alreadyPublished": True}
+    if previous and (previous.parent.name == capture or
+                     packdata._read(previous.parent / "manifest.json")["proof"].get("exportId") == capture):
+        return {"profile": identity, "snapshotId": previous.parent.name, "alreadyPublished": True}
     source = _inside(instance, ".minecraft", "config", "codexbridge", "tmp", "nei", capture)
     inputs = packdata_inputs.capture_inputs(instance, ["nei"])
     proof = verify_pack(instance, inputs, archive, version, addon)
@@ -294,6 +347,7 @@ def refresh(project, instance, version, archive, *, export_id=None, mode="backgr
             if addon:
                 with db:
                     attribution = addon_origin.build(db, root, stage, identity, proof, info, classes, excluded, labels, compare)
+            db.execute("VACUUM")
             db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             if db.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",) or (
                     db.execute("PRAGMA quick_check").fetchall() != [("ok",)]):

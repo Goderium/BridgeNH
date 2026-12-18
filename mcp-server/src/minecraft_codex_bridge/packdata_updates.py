@@ -107,6 +107,7 @@ def _source(instance, dataset, directory, old):
             old.get("export", {}).get("tooltipsExport") != effective_info.get("tooltipsExport")):
         changed.append("tooltip")
     needs = (not old or bool(changed) or old.get("export") != effective_info or old.get("itemLinksVersion") != packdata.ITEM_LINKS_VERSION[dataset]
+             or (dataset == "nei" and old.get("neiFolding", {}).get("version") != packdata.nei_folding.VERSION)
              or old.get("updateProvenance", {}) != provenance or old.get("inputSignature") != signature)
     return directory, metadata, states, hashes, provenance, {"needsUpdate": needs, "changedInputKinds": changed,
         "missingOptional": [kind for kind, file in FILES[dataset].items() if file not in hashes],
@@ -173,8 +174,11 @@ def _capture(db, schema, side, kinds):
             order = [r[0] for r in db.execute(f"SELECT ref FROM {schema}.entries WHERE kind='chapter' ORDER BY id")]
             content = _json({"order": order})
             yield side, "chapter", "$chapter-order", _digest(content), "$chapter-order", content
+        cache = {}
         for kind in sorted(kinds):
             for ref, payload in db.execute(f"SELECT ref,payload FROM {schema}.entries WHERE kind=?", (kind,)):
+                if kind == "recipe":
+                    payload = packdata.nei_folding.resolve(db, ref, payload, cache, schema)
                 normalized = _normalize(kind, json.loads(payload), grids)
                 content = _json(normalized)
                 digest = _digest(content)
