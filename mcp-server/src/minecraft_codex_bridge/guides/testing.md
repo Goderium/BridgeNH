@@ -90,7 +90,7 @@ Use `mcb_gui_widget_action(action="set_selected",widgetId=...,selected=...)` onc
 
 For several choices, use `action="set_selected_many"` and 1..8 unique `selections:[{widgetId,selected}]`, without a top-level widgetId. Use current widget identities and runtime option indices. Order the choices so each changed control is visible when reached: select creative mode, select the advanced page, then select flat world type. Read with `actionableOnly=false` before composing this batch; hidden-page controls retain identities but cannot be changed while hidden. Already-matching hidden choices require no page change.
 
-Accept the whole batch only when `localSelectionMatched=true` and the final `afterState` matches the request. On `status=partial`, inspect per-selection receipts and current values before continuing; do not replay the entire batch. Creation/cancel buttons cannot be included. Normal mode/cheat defaults and world-type preset clearing remain native behavior. The result configures pending menu values; it does not create or save a world. For a longer menu chain, use the guarded `mcb_sequence` menu mode below.
+Accept the whole batch only when `localSelectionMatched=true` and the final `afterState` matches the request. On `status=partial`, inspect per-selection receipts and current values before continuing; do not replay the entire batch. Creation/cancel buttons cannot be included. Normal mode/cheat defaults and world-type preset clearing remain native behavior. The result configures pending menu values; it does not create or save a world. For a longer menu chain, use the guarded `mcb_sequence` menu mode in [operations](operations.md#combine-repeated-operations-and-readbacks).
 
 ## Cross-dimension logistics and sustained runs
 

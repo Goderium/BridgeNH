@@ -5,10 +5,10 @@ See [quick start](compact.md) for the default `compact` entrypoints. The tables 
 ## Find a feature before reading source
 
 1. Choose the relevant group below. Read [overview](overview.md) for binding and policy, [operations](operations.md) for machine/inventory workflows, [NEI](nei.md), [AE2](ae.md), [testing](testing.md), or [maintenance](maintenance.md) for the detailed boundary.
-2. Query the loaded worker catalog by a tool-name fragment: `mcb_help({"topic":"tools","query":"bookmark","limit":20})`. Query matching is against names, not natural-language descriptions. For exact arguments and the complete description use `mcb_help({"topic":"tools","tool":"mcb_nei_bookmark_action"})`.
-3. Page with `nextOffset`. Refresh after a client, policy or catalog change. Exact queries return arguments and limits. Read the corresponding guidance with `mcb_help(capability=...)`.
+2. Query the loaded worker catalog by a tool-name fragment: `mcb_help({"topic":"tools","query":"bookmark","limit":20})`. Query matching is against names, not natural-language descriptions. For exact arguments and the complete uncropped schema of a secondary tool, pass `detail="full"`: `mcb_help({"topic":"tools","tool":"mcb_nei_bookmark_action","detail":"full"})`.
+3. Page with `nextOffset` until `null`. Refresh after a client, policy or catalog change. Read the corresponding guidance with `mcb_help(capability=...)`.
 4. `mcb_clients`, `mcb_connection` and `mcb_backend` run directly on the frontend. `mcb_backend_status` and `mcb_backend_restart` map to the `status` and `restart` actions of `mcb_backend`.
-5. Check the current binding, policy and target. Use `mcb_observe(tool=...,args=...)` for reads and `mcb_call(tool=...,args=...)` for other operations. Prefer native batch goals. See [maintenance](maintenance.md) for legacy calls and catalog changes.
+5. Check the current binding, policy and target. Prefer flat native goals; invoke secondary tools by their catalog `readOnly` attribute via `mcb_observe(tool=...,args=...)` (read-only tools) or `mcb_call(tool=...,args=...)` (others — `mcb_knowledge` and `mcb_run_log` always use `mcb_call` even for queries). See [maintenance](maintenance.md) for legacy calls and catalog changes.
 
 Read-only tools can still require a live session, supported server bridge or higher observation permission. Control calls normally establish background protection; reads preserve the player's control choice. Unknown effects require reconciliation, not replay.
 
@@ -60,7 +60,7 @@ For a first launch after reconnect, an offline client cannot yet satisfy live bi
 | `mcb_wait_for` | Bounded wait on a repeatable read's structured condition. Repeats observations, never the original action; timeout leaves completion unresolved. |
 | `mcb_action_chain` | Insert, advance or cancel independently verified groups of native sequence steps at a boundary. See [survival actions](survival.md). |
 | `mcb_survival_order` | Gather and deliver a quantity, or replenish a destination from ordered sources. Reconcile an interrupted transfer by order ID. See [survival actions](survival.md). |
-| `mcb_sequence` | Combine guarded actions and reads/waits in one call, with optional inline `after` observations and guarded unloaded-menu mode; see [batching](operations.md#combine-repeated-operations-and-readbacks). Also carries one guarded compatibility call to a current worker tool; no recursion or automatic rollback/replay. |
+| `mcb_sequence` | Combine guarded actions and reads/waits in one call, with optional inline `after` observations and guarded unloaded-menu mode; see [batching](operations.md#combine-repeated-operations-and-readbacks). In `legacy` mode only, also carries one guarded `call` envelope to a current worker tool (`compact` rejects nested `call` and uses `mcb_observe`/`mcb_call` directly); no recursion or automatic rollback/replay. |
 | `mcb_state_diff` | Freeze selected player/inventory/GUI/message baselines and page comparisons with current state. Continuations cannot change sections; inspect omissions and consumed cursor rules. |
 | `mcb_capture` | Collect bounded diagnostics and selected observations. Non-atomic; screenshots are off by default and require an actual visual need. |
 | `mcb_screenshot` | Read the real client framebuffer when visual evidence is needed. It is not an OS capture or a substitute for available structured observations. |

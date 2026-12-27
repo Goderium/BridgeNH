@@ -10,7 +10,7 @@ Read the generation with `mcb_backend(action="status",detail="full")`. Reload wi
 
 | Change | Supported path | What remains to verify |
 | --- | --- | --- |
-| Compatible Python worker logic, tool additions/removals/schemas, packaged guide text/resources | Deploy the reviewed change to the registered runtime, then `mcb_backend_restart`. | Same frontend/binding, new worker, verified handoff, correct catalog/guide and actual relevant calls. |
+| Compatible Python worker logic, tool additions/removals/schemas, packaged guide text/resources | Deploy the reviewed change to the registered runtime, then `mcb_backend(action="restart", ...)` (`legacy`: `mcb_backend_restart`). | Same frontend/binding, new worker, verified handoff, correct catalog/guide and actual relevant calls. |
 | Stable MCP frontend/supervisor, initialization instructions, Python interpreter or dependencies | Reconnect the MCP service after the authorized update. Worker reload cannot replace its own frontend. | New frontend starts unbound; explicitly bind this chat again. MCP reconnection and a Codex application restart are different actions. |
 | Java mod code or client runtime dependencies | Normally save/exit and restart only the selected authorized Minecraft client. | Observe new session, executing build/capabilities and real readiness; a replaced JAR on disk is insufficient. |
 | Unsupported host tool rediscovery or host feature setting | Diagnose host support and configuration separately. | A server notification is not proof that the host exposes the tool. Respect any restriction on required host restarts. |
@@ -21,11 +21,11 @@ Compatible reload preserves the conversation binding, AE order phases and unreso
 
 ## Perform and verify a worker hot restart
 
-1. Validate the intended change and finish any active tool call. Read `mcb_backend_status({})`. Retain `frontendPid`, `workerPid`, `generation`, the bound conversation/client identity and relevant pending-action state.
-2. Invoke `mcb_backend_restart` once with a fresh `requestId` and that current `expectedGeneration`. `timeout_ms` defaults to 30000 and allows 1000..45000. Optional `expectedSourceFingerprint` means the expected **candidate source** fingerprint; do not copy the old worker's fingerprint after changing its source.
+1. Validate the intended change and finish any active tool call. Read `mcb_backend(action="status", detail="full")` (`legacy`: `mcb_backend_status({})`). Retain `frontendPid`, `workerPid`, `generation`, the bound conversation/client identity and relevant pending-action state.
+2. Invoke `mcb_backend(action="restart", expectedGeneration=..., requestId=..., detail="full")` (`legacy`: `mcb_backend_restart`) once with a fresh `requestId` and that current `expectedGeneration`. `timeout_ms` defaults to 30000 and allows 1000..45000. Optional `expectedSourceFingerprint` means the expected **candidate source** fingerprint; do not copy the old worker's fingerprint after changing its source.
 3. Check the actual reply: `ok`, `state="running"`, `connectionPreserved=true`, unchanged frontend and binding, a different worker PID and advanced generation. Inspect transferred orders/failed-action counts and `catalogUpdate`. `gameReadiness="not_observed"` is normal: reload did not query the game.
-4. For tool additions/removals/schema changes, inspect `catalogGenerations` and a later status's `catalogNotification`. Successful notification delivery and matching `lastListedGenerations.tools` show protocol progress; they still do not establish model-visible availability.
-5. Verify the host's actual native tool list/schema and call the new or changed tool within the authorized scope. Verify removal from the host list when removing a tool. For guide-only work, read the changed `mcb_help` topic and its actual content. Do not restart a game merely to verify an offline guide.
+4. For tool additions/removals/schema changes: in default `compact` mode, secondary worker catalog updates need no host tool-list refresh — re-query `mcb_help(topic="tools")` or `mcb_help(tool=..., detail="full")` and verify the actual call. In `legacy` mode, inspect `catalogGenerations` and a later status's `catalogNotification`; successful notification delivery and matching `lastListedGenerations.tools` show protocol progress, not model-visible availability.
+5. In `legacy` mode, verify the host's actual native tool list/schema (including removals) and call the changed tool within the authorized scope. For guide-only work, read the changed `mcb_help` topic and its actual content without restarting a game.
 6. Record activation, host rediscovery, actual call result and remaining limits separately. Remove any temporary acceptance probe and verify the original runtime/catalog are restored. Never inject a probe as a routine prerequisite for ordinary reloads.
 
 If the restart response is lost or uncertain, inspect status first. Reusing the same request ID with the identical arguments retrieves that recorded restart result; it is not a second restart. A changed argument set with the same ID is refused. After a definite refusal and a corrected cause, a new attempt uses a new ID and fresh generation. This restart-specific result retrieval never authorizes repeating a game action.
@@ -44,11 +44,19 @@ Send that object to `mcb_help`. `query` filters tool names, case-insensitively. 
 {"topic":"tools","tool":"mcb_nei_bookmark_action"}
 ```
 
-For subsequent pages, use returned `nextOffset` as `offset`, retaining the same query and returned `catalogFingerprint` as `expectedCatalogFingerprint`. Stop when `hasMore=false`. A catalog-change error means start discovery again; do not stitch different revisions together. Exact-tool queries contain full `inputSchema` and annotations; list descriptions can be shortened.
+For `compact` mode (default):
 
-These queries do not call Minecraft and work without an online game. The four frontend tools (`mcb_backend_status`, `mcb_backend_restart`, `mcb_clients`, `mcb_connection`) remain direct host tools and are outside this worker catalog. Use their directly advertised schemas. The catalog is not a list of permissions or a guarantee of game support.
+- Page with returned `nextOffset` as `offset` until `nextOffset` is `null`, retaining the same query (`compact` `mcb_help` has no `expectedCatalogFingerprint` parameter; refresh from offset 0 after a policy, binding or catalog change).
+- Large single-tool schemas (>2,500 chars, such as `mcb_nei_bookmark_action`) are trimmed by default; pass `detail="full"` (`{"topic":"tools","tool":"mcb_nei_bookmark_action","detail":"full"}`) for the complete uncropped schema. Compact entries do not guarantee full legacy `annotations`.
+- Unbound catalog reads stay offline; when bound and the policy cache is cold or invalidated, `mcb_help(topic="tools" | tool=...)` may call `bridge.health` to filter by current policy.
+- Secondary worker tools run directly through `mcb_observe` (catalog `readOnly=true`) or `mcb_call` (all other secondary tools — `mcb_knowledge` and `mcb_run_log` always use `mcb_call` even for queries) without manual `callGuards`, and secondary changes need no host tool-list refresh.
 
-When a host still exposes old native tool definitions, the existing `mcb_sequence` also supports **one guarded compatibility call** to a current public worker tool. This can use the updated implementation without claiming native host rediscovery:
+Frontend management tools (`mcb_clients`, `mcb_connection`, `mcb_backend`; `legacy`: `mcb_backend_status`, `mcb_backend_restart`, `mcb_clients`, `mcb_connection`) remain direct host tools outside this worker catalog; use their directly advertised schemas. The catalog is not a list of permissions or a guarantee of game support.
+
+For `MCB_TOOL_MODE=legacy` only:
+
+- Legacy catalog queries stay offline without invoking Minecraft, return full `inputSchema` and `annotations` on single-tool lookups, and page with `nextOffset`, `expectedCatalogFingerprint` (from `catalogFingerprint`) until `hasMore=false`; a catalog-change error requires restarting discovery from page 0.
+- When a legacy host still exposes old native tool definitions, `mcb_sequence` supports **one guarded compatibility call** to a current public worker tool without claiming native host rediscovery (`compact` rejects nested `call` inside `mcb_sequence`):
 
 1. Query that tool's complete current schema with `mcb_help(topic="tools",tool=...)` and validate the intended arguments.
 2. Read `data.invocation.callGuards` from the reply. It is available only for a bound supervised connection. Use this chat's current binding; never invent IDs or substitute another chat's guards.
@@ -92,7 +100,7 @@ Within an authorized configuration repair, preserve the complete registration/op
 
 Host support for `mcp_tool_list_changed` is separate from bridge support. Confirm the effective setting and loaded host behavior. A setting change or old host may require a host restart. If the task prohibits that restart, report the boundary and pause only the dependent step.
 
-Do not assume a host Settings **Restart** button reconnects only one MCP server. In the inspected Codex UI it targets the host app-server. Respect other chats and the user's restart constraints; use `mcb_backend_restart` for the supported single-connection worker operation.
+Do not assume a host Settings **Restart** button reconnects only one MCP server. In the inspected Codex UI it targets the host app-server. Respect other chats and the user's restart constraints; use `mcb_backend(action="restart", ...)` (`legacy`: `mcb_backend_restart`) for the supported single-connection worker operation.
 
 ## Client startup and binding
 
@@ -106,9 +114,9 @@ After one launch dispatch, continue only its read-only `--status --timeout-ms 30
 
 ## Keep help current when maintaining tools
 
-For a new or changed tool, update its [capabilities](capabilities.md) row and detailed guide in both editions. Follow the repository's [documentation standards](../../../../AGENTS.md#documentation-standards) for style, scope, shared rules and examples. Preserve tool-specific prerequisites and verification limits.
+For a new or changed tool, update its [capabilities](capabilities.md) row and detailed guide in both editions. Follow the repository's [documentation standards](../../../../docs/DOC_STANDARDS.md) for style, scope, shared rules and examples. Preserve tool-specific prerequisites and verification limits.
 
-Validate the public index against the loaded catalog including frontend tools, local links, UTF-8, redaction, offline guide reads and the 32 KiB raw and serialized size limit for Chinese guides. Use existing relevant regressions. After an authorized installed guide update, hot-reload this connection and read the actual revised topic. Source editing, runtime deployment, distribution packaging and publication are separate checkpoints; report exactly which ones were completed.
+Validate the public index against the loaded catalog including frontend tools, local links, UTF-8, redaction, offline guide reads, EN/ZH section parity and the 32 KiB raw and serialized size limit for both Chinese and English guides. Use existing relevant regressions. After an authorized installed guide update, hot-reload this connection and read the actual revised topic. Source editing, runtime deployment, distribution packaging and publication are separate checkpoints; report exactly which ones were completed.
 
 ## Server logs and runtime observations
 

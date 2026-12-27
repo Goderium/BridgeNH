@@ -10,7 +10,7 @@
 
 | 修改 | 支持的路径 | 还需核对 |
 | --- | --- | --- |
-| 兼容的 Python worker 逻辑、工具增删/schema、包内指南文本/资源 | 将已审核修改部署到所注册运行目录，再调用 `mcb_backend_restart` | 前端/绑定不变、新 worker、状态交接、实际目录/指南与相关调用 |
+| 兼容的 Python worker 逻辑、工具增删/schema、包内指南文本/资源 | 将已审核修改部署到所注册运行目录，再调用 `mcb_backend(action="restart", ...)`（`legacy`：`mcb_backend_restart`） | 前端/绑定不变、新 worker、状态交接、实际目录/指南与相关调用 |
 | 稳定 MCP 前端/监督器、初始化说明、Python 解释器或依赖 | 在获准更新后重新连接 MCP 服务；worker 重载不能替换自己的前端 | 新前端不默认绑定，需重新明确绑定本对话；MCP 重连与重启 Codex 应用不是同一动作 |
 | Java 模组代码或客户端运行依赖 | 正常保存退出并重启所选、获准的 Minecraft 客户端 | 新会话、实际执行版本/能力与就绪状态；磁盘 JAR 已替换并不足够 |
 | 宿主不支持目录刷新，或宿主功能设置改变 | 单独排查宿主支持和有效配置 | 服务端发通知不代表宿主已暴露工具；遵守宿主重启限制 |
@@ -21,11 +21,11 @@
 
 ## 执行并验收 worker 热重启
 
-1. 验证待更新内容，等待当前工具调用结束。读取 `mcb_backend_status({})`，保留 `frontendPid`、`workerPid`、`generation`、绑定的对话/客户端和必要的待定动作状态。
-2. 用新 `requestId` 和当前 `expectedGeneration` 调用一次 `mcb_backend_restart`。`timeout_ms` 默认 30000，允许 1000..45000。可选 `expectedSourceFingerprint` 指**候选新源码**指纹，改源码后不要直接填旧 worker 的指纹。
+1. 验证待更新内容，等待当前工具调用结束。读取 `mcb_backend(action="status", detail="full")`（`legacy`：`mcb_backend_status({})`），保留 `frontendPid`、`workerPid`、`generation`、绑定的对话/客户端和必要的待定动作状态。
+2. 用新 `requestId` 和当前 `expectedGeneration` 调用一次 `mcb_backend(action="restart", expectedGeneration=..., requestId=..., detail="full")`（`legacy`：`mcb_backend_restart`）。`timeout_ms` 默认 30000，允许 1000..45000。可选 `expectedSourceFingerprint` 指**候选新源码**指纹，改源码后不要直接填旧 worker 的指纹。
 3. 检查真实回执的 `ok`、`state="running"`、`connectionPreserved=true`，确认前端/绑定未变、worker PID 已更换、代数增长；核对订单/失败动作交接数量和 `catalogUpdate`。`gameReadiness="not_observed"` 正常，因为重载没有查询游戏。
-4. 工具增删/schema 变化时，检查 `catalogGenerations` 和后续状态中的 `catalogNotification`。通知成功、`lastListedGenerations.tools` 更新至当前代数仅证明协议进度，还不代表模型可见列表已刷新。
-5. 检查宿主实际原生工具列表/schema，并在获准范围调用新增或变更工具；删除工具时核对宿主列表已移除。仅改指南时，直接读取变更后的 `mcb_help` 内容，不为离线指南验收重启游戏。
+4. 工具增删或 schema 变化时：默认 `compact` 模式下二级目录变更无需刷新宿主列表，重新查询 `mcb_help(topic="tools")` 或 `mcb_help(tool=..., detail="full")` 并验证实际调用即可；`legacy` 模式下另查 `catalogGenerations` 与后续状态中的 `catalogNotification`（通知成功及 `lastListedGenerations.tools` 更新仅证协议进度，不代表模型可见列表已刷新）。
+5. `legacy` 模式下核对宿主实际原生工具列表/schema（含移除项）并在获准范围调用变更工具。仅改指南时，直接读取变更后的 `mcb_help` 内容，不为离线指南验收重启游戏。
 6. 分别记录激活、宿主刷新、真实调用和剩余限制。若用了临时验收探针，删除后核对运行文件和目录已恢复；探针不是日常重载的必需前置。
 
 热重启回执丢失或结果不确定时，先读状态。以相同请求 ID 和完全相同参数读取已记录的重启结果，不会再次重启；同 ID 改参数会拒绝。明确拒绝且原因已修正后，新尝试使用新 ID 和最新代数。这项重启结果查询规则不授权重放游戏动作。
@@ -44,11 +44,19 @@
 {"topic":"tools","tool":"mcb_nei_bookmark_action"}
 ```
 
-读取后续页时，将返回的 `nextOffset` 作为 `offset`，保留相同 query，并将 `catalogFingerprint` 传为 `expectedCatalogFingerprint`；`hasMore=false` 后停止。目录变化错误表示需要重新开始发现，不得合并不同目录版本的分页结果。单工具查询返回完整 `inputSchema` 和 annotations，列表摘要可能缩短。
+默认 `compact` 模式规则：
 
-这些查询不调用 Minecraft，无需在线游戏。`mcb_backend_status`、`mcb_backend_restart`、`mcb_clients`、`mcb_connection` 是前端直接工具，不在 worker 目录中，使用宿主直接声明的 schema。目录不等于权限清单，也不保证游戏支持。
+- 翻页使用返回的 `nextOffset` 作为 `offset`，保留相同 query，直到 `nextOffset` 为 `null` 停止（`compact` 的 `mcb_help` 公开 schema 无 `expectedCatalogFingerprint` 参数；绑定、策略或目录变更后从第 0 页重查）。
+- 较长的单工具 schema（超过 2,500 字符，如 `mcb_nei_bookmark_action`）默认会裁剪；需完整未裁剪 schema 时传 `detail="full"`（`{"topic":"tools","tool":"mcb_nei_bookmark_action","detail":"full"}`），`compact` 目录不保证返回旧版完整 `annotations`。
+- 未绑定时目录查询保持离线；已绑定且策略缓存未命中或失效时，`mcb_help(topic="tools" | tool=...)` 可能调用 `bridge.health` 以按当前策略筛选。
+- 二级 worker 工具按目录 `readOnly` 属性经 `mcb_observe`（标记只读）或 `mcb_call`（其余工具，`mcb_knowledge` 与 `mcb_run_log` 即使查询也走 `mcb_call`）直接调用，无需手填 `callGuards`，二级变更不必刷新宿主列表。
 
-宿主仍暴露旧工具定义时，已有 `mcb_sequence` 支持对当前公开 worker 工具执行**一次受保护兼容调用**。它可使用新实现，但不能据此宣称原生目录已刷新：
+前端管理工具（`mcb_clients`、`mcb_connection`、`mcb_backend`；`legacy`：`mcb_backend_status`、`mcb_backend_restart`、`mcb_clients`、`mcb_connection`）不在 worker 目录中，使用宿主直接声明的 schema。目录不等于权限清单，也不保证游戏支持。
+
+仅 `MCB_TOOL_MODE=legacy` 兼容规则：
+
+- 旧版目录查询离线不访问 Minecraft，单工具查询默认返回完整 `inputSchema` 与 `annotations`，翻页传 `nextOffset` 与 `expectedCatalogFingerprint`（取自 `catalogFingerprint`）直至 `hasMore=false`；目录变更错误须从头重查。
+- 宿主仍暴露旧工具定义时，`mcb_sequence` 支持对当前公开 worker 工具执行**一次受保护兼容调用**（不能据此宣称原生目录已刷新；`compact` 模式拒绝 `mcb_sequence` 内的嵌套 `call`）：
 
 1. 以 `mcb_help(topic="tools",tool=...)` 查询完整最新 schema，并核对拟用参数。
 2. 从回执读取 `data.invocation.callGuards`；只有已绑定的监督式连接提供它。使用当前对话绑定，不编造 ID、不借另一对话校验值。
@@ -92,7 +100,7 @@
 
 宿主对 `mcp_tool_list_changed` 的支持与桥接自身能力分开。核对有效设置和已加载行为。设置改变或旧宿主可能需要宿主重启；任务禁止时报告边界，仅暂停依赖步骤。
 
-不要假设宿主设置中的 **Restart** 只重连单个 MCP 服务：已检查的 Codex 界面实际指向宿主 app-server。尊重其他对话与用户的重启约束；支持的单连接 worker 更新使用 `mcb_backend_restart`。
+不要假设宿主设置中的 **Restart** 只重连单个 MCP 服务：已检查的 Codex 界面实际指向宿主 app-server。尊重其他对话与用户的重启约束；支持的单连接 worker 更新使用 `mcb_backend(action="restart", ...)`（`legacy`：`mcb_backend_restart`）。
 
 ## 客户端启动与绑定
 
@@ -106,9 +114,9 @@
 
 ## 维护工具时同步帮助
 
-新增或修改工具时，更新[能力索引](capabilities_zh.md)对应行、详细指南及两者对应的英文版。文风、说明范围、共性规则与示例遵循项目的[文档准则](../../../../AGENTS.md#documentation-standards)。保留工具特有前提和验收边界。
+新增或修改工具时，更新[能力索引](capabilities_zh.md)对应行、详细指南及两者对应的英文版。文风、说明范围、共性规则与示例遵循项目的[文档准则](../../../../docs/DOC_STANDARDS.md)。保留工具特有前提和验收边界。
 
-核对公开索引覆盖当前目录及前端工具，检查本地链接、UTF-8、去敏、离线读取，以及中文指南原文及序列化响应的 32 KiB 上限，复用相关已有回归。获准更新已安装指南后，热重载当前连接并读取实际新版主题。源码修改、运行目录部署、分发打包和发布是独立阶段，按实际完成范围汇报。
+核对公开索引覆盖当前目录及前端工具，检查本地链接、UTF-8、去敏、离线读取、中英章节结构一致，以及中英文指南原文与序列化响应的 32 KiB 上限，复用相关已有回归。获准更新已安装指南后，热重载当前连接并读取实际新版主题。源码修改、运行目录部署、分发打包和发布是独立阶段，按实际完成范围汇报。
 
 ## 服务端日志与运行信息
 

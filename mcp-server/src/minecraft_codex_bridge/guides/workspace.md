@@ -38,11 +38,11 @@ Use the project's existing local exclusions for personal records/configuration.
 Merge applicable instructions below into the operations project's agent file.
 
 ```text
-Operate the selected GTNH client through BridgeNH native tools. Read the packaged operating guides in Chinese through mcb_help. Use English for other BridgeNH project documentation. Consult the companion edition when translating or reviewing it. Reply in the user's preferred language.
+Operate the selected GTNH client through BridgeNH native tools. Start with `mcb_help()` for the default `compact` quick start, then read packaged Chinese guides by `topic` and `section` through `mcb_help`. Use English for other BridgeNH project documentation, consulting the companion edition only when translating or reviewing it. Reply in the user's preferred language.
 
 Read the existing project rules, related task state and experience index. Merge records into the selected workspace outside game saves, installed mods and disposable packages.
 
-Search mcb_packdata for published quests, guides and recipes. Use mcb_plan_production for a finite order and live NEI for changed recipes. For reusable operating methods, query mcb_knowledge. For present inventories, machine state and action results, read the game. Find tools by purpose in the capabilities guide, then request the exact schema with mcb_help. Consult the detailed guide for the operation at hand.
+In default `compact` mode, prefer flat native goals; invoke secondary tools by their catalog `readOnly` attribute via `mcb_observe` (read-only tools) or `mcb_call` (others — `mcb_knowledge` and `mcb_run_log` use `mcb_call` even for queries), placing original parameters in `args`. Search `mcb_packdata` for published quests, guides and recipes; use `mcb_plan_production` for a finite order and live NEI for changed recipes; query `mcb_knowledge` for reusable methods; read the bound game for live stock, machine state and action results. Find tools in `mcb_help(topic="tools")` or the capabilities guide, then inspect `mcb_help(tool=..., detail="full")` for exact secondary schemas. Consult the detailed guide for the operation at hand.
 
 For live work, bind this chat to the intended Prism directory and instance name. Verify session, world/server, dimension, policy and applicable capabilities. Resolve targets and GUI identities from current observations. Ask about missing details only when neither tools nor established configuration can supply them.
 
@@ -91,6 +91,8 @@ At handoff, state the task outcome, the desktop assistance used and any remainin
 The bound client's virtual GUI mouse is native. When it compensates for a missing specialized operation, record that gap and the observed result. When the test specifically targets pointer display, hover or clicks, record the pointer behavior against its own criteria.
 
 ## Reusing built-in knowledge and logs
+
+In default `compact` mode, invoke secondary tools by their catalog `readOnly` attribute via `mcb_observe` (read-only tools such as `mcb_logs`) or `mcb_call` (all other secondary tools — `mcb_knowledge` and `mcb_run_log` always use `mcb_call` even when reading), passing original parameters in `args`; `legacy` invokes them directly.
 
 Use `mcb_knowledge` with `lessons` or `query` for relevant operating lessons; `learn` records evidence, `review` checks it and `retire` marks obsolete knowledge. Use current schemas and returned evidence IDs. If unavailable, maintain project files without blocking unrelated work. Cross-link structured lessons with files instead of copying entire logs. Connection-scoped evidence never authorizes a different server or action replay.
 

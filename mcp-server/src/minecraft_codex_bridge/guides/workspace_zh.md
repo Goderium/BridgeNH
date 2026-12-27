@@ -38,11 +38,11 @@ bridgenh-workspace/
 将以下内容提供给使用 MCB 的 Agent，或将相关规则合入操作项目的 Agent 指令文件。
 
 ```text
-使用 BridgeNH 原生工具操作选定的 GTNH 客户端。通过 mcb_help 读取中文操作指南。BridgeNH 的其他项目文档以英文为准，翻译或审核时再查阅对应译本。回复使用用户偏好的语言。
+使用 BridgeNH 原生工具操作选定的 GTNH 客户端。先调用 `mcb_help()` 读取默认 `compact` 快速入门，再按 `topic` 和 `section` 读取中文操作指南。BridgeNH 的其他项目文档以英文为准，翻译或审核时再查阅对应译本。回复使用用户偏好的语言。
 
 读取项目既有约定、相关任务状态和经验索引。在选定工作区合并记录，存放位置应独立于游戏存档、已安装模组和临时安装包。
 
-用 mcb_packdata 查已发布的任务、指南和配方，用 mcb_plan_production 规划定量订单，配方变动从客户端 NEI 核对。可复用的操作方法查 mcb_knowledge，当前库存、机器状态及操作结果从游戏读取。按用途在能力索引中定位工具，再用 mcb_help 查询准确参数。按当前操作查阅专项指南。
+默认 `compact` 模式下优先使用平铺原生目标；其余二级工具按目录 `readOnly` 属性选择入口，标记只读的可经 `mcb_observe` 调用，其余经 `mcb_call` 调用（`mcb_knowledge` 与 `mcb_run_log` 即使查询也使用 `mcb_call`），原参数放入 `args`。用 `mcb_packdata` 查已发布的任务、指南和配方，用 `mcb_plan_production` 规划定量订单，配方变动从客户端 NEI 核对；可复用的操作方法查 `mcb_knowledge`，当前库存、机器状态及操作结果从游戏读取。用 `mcb_help(topic="tools")` 或能力索引定位工具，大型二级工具用 `mcb_help(tool=..., detail="full")` 查完整参数，按当前操作查阅专项指南。
 
 操作游戏时，将当前对话绑定到指定的 Prism 目录和实例名，核对会话、存档或服务器、维度、生效策略及相关能力。操作目标和 GUI 标识取自当前观察。工具和既有配置均无法提供必要信息时，再向用户询问。
 
@@ -93,6 +93,8 @@ bridgenh-workspace/
 绑定客户端的虚拟鼠标属于原生工具。用它弥补专用接口缺失时，记录缺失接口和实际效果。测试目标本身就是指针显示、悬停或点击时，按该指针行为的验收条件记录结果。
 
 ## 复用 MCB 的经验能力
+
+默认 `compact` 模式下，二级工具按目录 `readOnly` 属性选入口（如 `mcb_logs` 可走 `mcb_observe`，`mcb_knowledge` 与 `mcb_run_log` 即使查询也走 `mcb_call`），原参数放入 `args`；`legacy` 模式直接调用。
 
 已有 `mcb_knowledge` 时，先用 `lessons` 或 `query` 查找与当前工具、连接及环境相符的记录。使用 `learn` 保存有证据支持的操作经验，`review` 核对，已失效的用 `retire` 标明。参数和 evidenceIds 以当前工具定义及实际返回为准，不复制示例编号或猜测事件 ID。工具不可用时继续维护项目文件，不以此阻塞正常任务。
 

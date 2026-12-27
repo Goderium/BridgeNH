@@ -17,6 +17,7 @@ def build(jar: Path, output: Path):
     for name in ('install.cmd', 'install.ps1', 'README.md', 'README_zh.md', 'INSTALL.md', 'INSTALL_zh.md',
                  'AGENTS.md', 'PROTOCOL.md', 'PROTOCOL_zh.md',
                  'docs/codex-compaction-hooks.json',
+                 'docs/DOC_STANDARDS.md',
                  'docs/PERMISSIONS.md', 'docs/PERMISSIONS_zh.md',
                  'docs/PLAYER_DIALOGUE.md', 'docs/PLAYER_DIALOGUE_zh.md',
                  'docs/ARCHITECTURE.md', 'docs/ARCHITECTURE_zh.md',

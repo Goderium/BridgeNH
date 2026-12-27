@@ -139,19 +139,111 @@ def _json_examples(markdown):
     return examples
 
 
-@pytest.mark.parametrize("topic", list(guides.GUIDE_FILES))
+def _markdown_headings(markdown):
+    """Return heading-level sequence (structural check; semantic parity stays in review)."""
+    levels = []
+    in_fence = False
+    for line in markdown.replace("\r\n", "\n").splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence and re.match(r"^(#{1,6})\s+", line):
+            levels.append(len(line.split()[0]))
+    return levels
+
+
+@pytest.mark.parametrize("topic", [*guides.GUIDE_FILES, "compact"])
 def test_bundled_chinese_help_and_english_reference_share_executable_examples(topic):
     directory = guides._packaged_guides()
-    result = guides.read_help({"topic": topic})
-    primary = directory.joinpath(f"{topic}_zh.md").read_bytes().decode("utf-8-sig")
-    companion = directory.joinpath(f"{topic}.md").read_text(encoding="utf-8")
-    assert result["markdown"] == primary
+    primary_raw = directory.joinpath(f"{topic}_zh.md").read_bytes()
+    companion_raw = directory.joinpath(f"{topic}.md").read_bytes()
+    primary = primary_raw.decode("utf-8-sig")
+    companion = companion_raw.decode("utf-8-sig")
+    if topic in guides.GUIDE_FILES:
+        result = guides.read_help({"topic": topic})
+        assert result["markdown"] == primary
     assert re.search(r"[\u4e00-\u9fff]", primary)
     assert primary != companion
-    # A Windows checkout can use CRLF even when the packaged source uses LF.
-    windows_markdown = primary.replace("\r\n", "\n").replace("\n", "\r\n")
-    assert guides.json_size({**result, "markdown": windows_markdown}) <= guides.MAX_GUIDE_BYTES
-    primary = primary.replace("\r\n", "\n")
-    assert _json_examples(companion) == _json_examples(primary)
+    # Enforce the 32 KiB limit on both editions because layered_help reads both
+    # zh and en through _read(), and Windows checkouts may use CRLF.
+    for suffix, text in (("_zh.md", primary), (".md", companion)):
+        windows_markdown = text.replace("\r\n", "\n").replace("\n", "\r\n")
+        payload = {
+            "topic": topic,
+            "source": f"mcp-server/src/minecraft_codex_bridge/guides/{topic}{suffix}",
+            "applicability": guides.APPLICABILITY.copy(),
+            "markdown": windows_markdown,
+        }
+        assert len(windows_markdown.encode("utf-8")) <= guides.MAX_GUIDE_BYTES, f"{topic}{suffix} raw CRLF too large"
+        assert guides.json_size(payload) <= guides.MAX_GUIDE_BYTES, f"{topic}{suffix} serialized CRLF too large"
+    assert _markdown_headings(companion) == _markdown_headings(primary), f"{topic} EN/ZH heading mismatch"
+    primary_lf = primary.replace("\r\n", "\n")
+    companion_lf = companion.replace("\r\n", "\n")
+    assert _json_examples(companion_lf) == _json_examples(primary_lf)
     if topic in {"packdata", "planner"}:
-        assert re.findall(r"^python .+$", companion, re.M) == re.findall(r"^python .+$", primary, re.M)
+        assert re.findall(r"^python .+$", companion_lf, re.M) == re.findall(r"^python .+$", primary_lf, re.M)
+
+
+def test_repository_markdown_links_and_anchors_resolve():
+    """Check inline Markdown links and standard heading slugs across tracked docs."""
+    from urllib.parse import unquote
+
+    repo_root = Path(__file__).resolve().parents[2]
+    md_files = [
+        repo_root / "AGENTS.md",
+        repo_root / "README.md",
+        repo_root / "README_zh.md",
+        repo_root / "INSTALL.md",
+        repo_root / "INSTALL_zh.md",
+        repo_root / "PROTOCOL.md",
+        repo_root / "PROTOCOL_zh.md",
+        *sorted((repo_root / "docs").glob("*.md")),
+        *sorted(guides._packaged_guides().glob("*.md")),
+    ]
+
+    def slugify(heading):
+        s = heading.strip().lower()
+        s = re.sub(r"`([^`]*)`", r"\1", s)
+        s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
+        s = re.sub(r"[^\w\u4e00-\u9fff\s-]", "", s)
+        return re.sub(r"\s+", "-", s.strip())
+
+    anchors_cache = {}
+
+    def anchors_for(path):
+        if path not in anchors_cache:
+            seen, result, in_fence = {}, set(), False
+            for line in path.read_text(encoding="utf-8-sig").splitlines():
+                if line.strip().startswith("```"):
+                    in_fence = not in_fence
+                    continue
+                if not in_fence and re.match(r"^#{1,6}\s+", line):
+                    base = slugify(re.sub(r"^#{1,6}\s+", "", line))
+                    count = seen.get(base, 0)
+                    seen[base] = count + 1
+                    result.add(base if count == 0 else f"{base}-{count}")
+            anchors_cache[path] = result
+        return anchors_cache[path]
+
+    broken = []
+    for source in md_files:
+        in_fence = False
+        for lineno, line in enumerate(source.read_text(encoding="utf-8-sig").splitlines(), 1):
+            if line.strip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            for match in re.finditer(r"\[[^\]]*\]\(([^)]+)\)", line):
+                target = match.group(1).strip().strip("<>")
+                if target.startswith(("http://", "https://", "mailto:", "minecraft-codex-bridge://")):
+                    continue
+                path_part, _, fragment = target.partition("#")
+                dest = (source.parent / unquote(path_part)).resolve() if path_part else source.resolve()
+                if not dest.exists():
+                    broken.append(f"{source.relative_to(repo_root)}:{lineno} -> {target} (missing file)")
+                elif fragment and dest.suffix.lower() == ".md":
+                    slug = unquote(fragment).lower()
+                    if slug not in anchors_for(dest):
+                        broken.append(f"{source.relative_to(repo_root)}:{lineno} -> {target} (missing anchor {slug})")
+    assert not broken, "\n".join(broken)
