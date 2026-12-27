@@ -30,6 +30,7 @@ def test_portable_bundle_contains_license_and_detects_tampering(tmp_path, monkey
         names = archive.namelist()
         assert 'BridgeNH/LICENSE' in names and 'BridgeNH/mcp-server/LICENSE' in names
         assert {f"BridgeNH/{part}" for part in (
+            "docs/DOC_STANDARDS.md",
             "scripts/update_packdata.py", "scripts/plan_production.py", "scripts/packdata_nei.py",
             "scripts/packdata_runner/AiPlayerMod.java", "scripts/packdata_runner/ExportRun.java",
             "scripts/packdata_runner/ExportFocus.java",

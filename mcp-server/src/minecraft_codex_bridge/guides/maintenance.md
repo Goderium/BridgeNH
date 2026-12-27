@@ -38,7 +38,7 @@ The [capability index](capabilities.md) explains every shipped tool's purpose. T
 {"topic":"tools","query":"bookmark","limit":20}
 ```
 
-Send that object to `mcb_help`. `query` filters tool names, case-insensitively. To see the complete contract for one tool:
+Send that object to `mcb_help`. `query` filters tool names, case-insensitively. To look up a single tool by name, use the following request.
 
 ```json
 {"topic":"tools","tool":"mcb_nei_bookmark_action"}

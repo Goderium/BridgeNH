@@ -38,7 +38,7 @@
 {"topic":"tools","query":"bookmark","limit":20}
 ```
 
-`query` 按名称不区分大小写匹配。查询一个工具的完整契约：
+`query` 按名称不区分大小写匹配。以下示例按名称查询单个工具。
 
 ```json
 {"topic":"tools","tool":"mcb_nei_bookmark_action"}
